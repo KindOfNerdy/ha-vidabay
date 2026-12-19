@@ -24,7 +24,7 @@ jobs:
     name: hassfest validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: home-assistant/actions/hassfest@master
 
   release-version:
@@ -32,7 +32,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Compare tag and manifest version
         env:
           TAG_NAME: ${{ github.ref_name }}
