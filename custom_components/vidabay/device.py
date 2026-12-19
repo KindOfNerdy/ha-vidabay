@@ -1,0 +1,372 @@
+"""State and sending logic of one dock (shared by all entities and the action)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+import logging
+from typing import TYPE_CHECKING
+
+from bleak.exc import BleakError
+from bleak_retry_connector import (
+    BLEAK_RETRY_EXCEPTIONS,
+    BleakClientWithServiceCache,
+    establish_connection,
+)
+from homeassistant.components import bluetooth
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
+from homeassistant.util import dt as dt_util
+from PIL import Image
+
+from . import protocol as sp
+from .const import (
+    DOMAIN,
+    SEND_TIMEOUT,
+    SOURCE_REFRESH_INTERVAL,
+    STATUS_ERROR,
+    STATUS_READY,
+    STATUS_SENDING,
+)
+from .images import ImageError, async_load_image, build_image_data
+from .sources import async_list_sources, async_random_image
+from .transfer import TransferError, TransferResult, async_send_image
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
+_LOGGER = logging.getLogger(__name__)
+
+# Screen assumed until the dock reports its own data (what the dock sends).
+FALLBACK_INFO = sp.DeviceInfo("", 400, 400, 4, 0x10, sp.CHUNK_SIZE, 0)
+
+
+class SendError(HomeAssistantError):
+    """Sending failed; translated through the integration's exceptions."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        """Store the reason as translation key."""
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key=reason,
+            translation_placeholders={"detail": detail},
+        )
+        self.reason = reason
+        self.detail = detail
+
+
+def _user_error(reason: str, detail: str = "") -> ServiceValidationError:
+    """Wrong use (busy, no source): shown to the user, not logged as error."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=reason,
+        translation_placeholders={"detail": detail},
+    )
+
+
+class VidaBayDock:
+    """One dock: availability, image sources, status of the last transfer."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Initialize from the config entry."""
+        self.hass = hass
+        self.entry = entry
+        self.address: str = entry.unique_id or ""
+        self.name: str = entry.title
+        self.available = bluetooth.async_address_present(
+            hass, self.address, connectable=True
+        )
+        self.adv: sp.AdvInfo | None = None
+        self.firmware: str | None = None
+        self.device_info: sp.DeviceInfo | None = None
+
+        self.sources: dict[str, str] = {}
+        self.selected: str | None = None
+
+        self.status = STATUS_READY
+        self.progress = 0
+        self.last_error: str | None = None
+        self.last_error_detail: str | None = None
+        self.last_duration: float | None = None
+        self.last_image: str | None = None
+        self.last_sent: datetime | None = None
+        self._last_media_id: str | None = None
+        self._listeners: list[CALLBACK_TYPE] = []
+
+    # --- listeners ---------------------------------------------------------
+
+    @callback
+    def async_add_listener(self, update: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Call update on every change; returns the function to stop."""
+        self._listeners.append(update)
+        return lambda: self._listeners.remove(update)
+
+    @callback
+    def _notify(self) -> None:
+        for update in list(self._listeners):
+            update()
+
+    # --- setup -------------------------------------------------------------
+
+    @callback
+    def async_start(self) -> None:
+        """Track the dock's advertisements and keep the source list fresh."""
+        entry = self.entry
+        if info := bluetooth.async_last_service_info(
+            self.hass, self.address, connectable=True
+        ):
+            self._update_adv(info)
+        entry.async_on_unload(
+            bluetooth.async_register_callback(
+                self.hass,
+                self._async_on_advertisement,
+                bluetooth.BluetoothCallbackMatcher(address=self.address),
+                bluetooth.BluetoothScanningMode.PASSIVE,
+            )
+        )
+        entry.async_on_unload(
+            bluetooth.async_track_unavailable(
+                self.hass, self._async_on_unavailable, self.address, connectable=True
+            )
+        )
+        entry.async_on_unload(async_at_started(self.hass, self._async_started))
+        entry.async_on_unload(
+            async_track_time_interval(
+                self.hass, self._async_refresh_interval, SOURCE_REFRESH_INTERVAL
+            )
+        )
+
+    async def _async_started(self, _hass: HomeAssistant) -> None:
+        await self.async_refresh_sources()
+
+    async def _async_refresh_interval(self, _now: datetime) -> None:
+        await self.async_refresh_sources()
+
+    @callback
+    def _update_adv(self, info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        if (full := sp.adv_payload_from_bleak(info.manufacturer_data)) is not None:
+            self.adv = sp.parse_adv(full)
+
+    @callback
+    def _async_on_advertisement(
+        self,
+        info: bluetooth.BluetoothServiceInfoBleak,
+        _change: bluetooth.BluetoothChange,
+    ) -> None:
+        self._update_adv(info)
+        if not self.available:
+            self.available = True
+            self._notify()
+
+    @callback
+    def _async_on_unavailable(self, _info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        self.available = False
+        self._notify()
+
+    async def async_refresh_sources(self) -> None:
+        """Read the image sources again (Immich, local media folders)."""
+        sources = await async_list_sources(self.hass)
+        if sources != self.sources:
+            self.sources = sources
+            self._notify()
+
+    @callback
+    def async_select_source(self, label: str | None) -> None:
+        """Remember the source the button sends from."""
+        self.selected = label
+        self._notify()
+
+    # --- sending -----------------------------------------------------------
+
+    async def async_start_random(self) -> None:
+        """Pick a random image of the selected source and send it in the background."""
+        if self.status == STATUS_SENDING:
+            raise _user_error("busy")
+        if not self.selected:
+            raise _user_error("no_source")
+        if self.selected not in self.sources:
+            # Immich may have been down during the last refresh.
+            await self.async_refresh_sources()
+        if (media_id := self.sources.get(self.selected)) is None:
+            raise _user_error("source_missing", self.selected)
+        if self.status == STATUS_SENDING:  # pressed again while refreshing
+            raise _user_error("busy")
+        self._set_sending()
+        self.entry.async_create_background_task(
+            self.hass, self._async_run(media_id, random_pick=True), "vidabay_send"
+        )
+
+    async def async_send_media(self, media_id: str) -> None:
+        """Send one given image and wait until the Snap shows it."""
+        if self.status == STATUS_SENDING:
+            raise _user_error("busy")
+        self._set_sending()
+        await self._async_run(media_id, random_pick=False, raise_errors=True)
+
+    @callback
+    def _set_sending(self) -> None:
+        self.status = STATUS_SENDING
+        self.progress = 0
+        self._notify()
+
+    async def _async_run(
+        self, media_id: str, *, random_pick: bool, raise_errors: bool = False
+    ) -> None:
+        started = dt_util.utcnow()
+        try:
+            title = None
+            if random_pick:
+                item = await async_random_image(
+                    self.hass, media_id, avoid=self._last_media_id
+                )
+                if item is None:
+                    raise SendError("no_images", self.selected or "")
+                media_id, title = item.media_content_id, item.title
+            image = await self._async_load(media_id)
+            await self._async_transfer(image)
+        except SendError as err:
+            self._finish_error(err)
+            if raise_errors:
+                raise
+            _LOGGER.warning("Sending to %s failed: %s", self.name, err.reason)
+            return
+        except asyncio.CancelledError:
+            self._finish_error(SendError("cancelled"))
+            raise
+        except Exception as err:
+            self._finish_error(SendError("unknown", str(err)))
+            _LOGGER.exception("Unexpected error while sending to %s", self.name)
+            if raise_errors:
+                raise SendError("unknown", str(err)) from err
+            return
+        self.status = STATUS_READY
+        self.progress = 100
+        self.last_error = self.last_error_detail = None
+        self.last_duration = round((dt_util.utcnow() - started).total_seconds(), 1)
+        self.last_image = title or image_name(media_id)
+        self.last_sent = dt_util.utcnow()
+        self._last_media_id = media_id
+        self._notify()
+
+    @callback
+    def _finish_error(self, err: SendError) -> None:
+        self.status = STATUS_ERROR
+        self.last_error = err.reason
+        self.last_error_detail = err.detail or None
+        self._notify()
+
+    async def _async_load(self, media_id: str) -> Image.Image:
+        try:
+            return await async_load_image(self.hass, media_id)
+        except ImageError as err:
+            raise SendError(err.reason, err.detail) from err
+
+    async def _async_transfer(self, image: Image.Image) -> TransferResult:
+        ble_device = bluetooth.async_ble_device_from_address(
+            self.hass, self.address, connectable=True
+        )
+        if ble_device is None:
+            raise SendError("dock_not_found")
+
+        # Prepare the image for the screen the dock announces before
+        # connecting; rebuild only if the dock then reports another screen.
+        assumed = self._assumed_info()
+        prepared = await self.hass.async_add_executor_job(
+            build_image_data, image, assumed
+        )
+
+        async def build(info: sp.DeviceInfo) -> bytes:
+            if _same_screen(info, assumed):
+                return prepared
+            return await self.hass.async_add_executor_job(build_image_data, image, info)
+
+        try:
+            client = await establish_connection(
+                BleakClientWithServiceCache,
+                ble_device,
+                self.name,
+                max_attempts=3,
+                ble_device_callback=lambda: (
+                    bluetooth.async_ble_device_from_address(
+                        self.hass, self.address, connectable=True
+                    )
+                    or ble_device
+                ),
+            )
+        except (BleakError, *BLEAK_RETRY_EXCEPTIONS) as err:
+            raise SendError("connection_failed", str(err)) from err
+        try:
+            async with asyncio.timeout(SEND_TIMEOUT):
+                result = await async_send_image(
+                    client, self.address, build, self._on_progress
+                )
+        except TransferError as err:
+            raise SendError(err.reason, err.detail) from err
+        except TimeoutError as err:
+            raise SendError("timeout") from err
+        except (BleakError, *BLEAK_RETRY_EXCEPTIONS) as err:
+            raise SendError("connection_failed", str(err)) from err
+        finally:
+            try:
+                await client.disconnect()
+            except (BleakError, *BLEAK_RETRY_EXCEPTIONS) as err:
+                _LOGGER.debug("Disconnect failed: %s", err)
+        self._remember_device(result.device_info)
+        return result
+
+    def _assumed_info(self) -> sp.DeviceInfo:
+        if self.device_info is not None:
+            return self.device_info
+        adv = self.adv
+        if adv and adv.width and adv.height and adv.color_model is not None:
+            return sp.DeviceInfo(
+                "",
+                adv.width,
+                adv.height,
+                adv.color_model,
+                adv.type_byte or 0,
+                sp.CHUNK_SIZE,
+                0,
+            )
+        return FALLBACK_INFO
+
+    @callback
+    def _on_progress(self, value: int) -> None:
+        # Every 1 % would be 100 state writes per image; 10 % steps are enough.
+        if value // 10 != self.progress // 10:
+            self.progress = value
+            self._notify()
+        else:
+            self.progress = value
+
+    @callback
+    def _remember_device(self, info: sp.DeviceInfo) -> None:
+        self.device_info = info
+        if info.version and info.version != self.firmware:
+            self.firmware = info.version
+            registry = dr.async_get(self.hass)
+            if device := registry.async_get_device_by_identifier(
+                (DOMAIN, self.address), self.entry.entry_id
+            ):
+                registry.async_update_device(device.id, sw_version=info.version)
+
+
+def _same_screen(a: sp.DeviceInfo, b: sp.DeviceInfo) -> bool:
+    return (a.width, a.height, a.color_model, a.mod_type) == (
+        b.width,
+        b.height,
+        b.color_model,
+        b.mod_type,
+    )
+
+
+def image_name(media_id: str) -> str:
+    """Return a readable file name from a media source id."""
+    _, _, identifier = media_id.removeprefix("media-source://").partition("/")
+    if "|" in identifier:  # Immich: account|collection|id|asset|file name|mime type
+        parts = identifier.split("|")
+        return parts[4] if len(parts) > 4 else parts[-1]
+    return identifier.rsplit("/", 1)[-1] or media_id

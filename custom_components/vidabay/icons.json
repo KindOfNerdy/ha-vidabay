@@ -1,0 +1,28 @@
+{
+  "entity": {
+    "button": {
+      "send_image": {
+        "default": "mdi:image-move"
+      }
+    },
+    "select": {
+      "source": {
+        "default": "mdi:image-multiple"
+      }
+    },
+    "sensor": {
+      "status": {
+        "default": "mdi:image-check",
+        "state": {
+          "error": "mdi:image-remove",
+          "sending": "mdi:image-sync"
+        }
+      }
+    }
+  },
+  "services": {
+    "send_image": {
+      "service": "mdi:image-move"
+    }
+  }
+}

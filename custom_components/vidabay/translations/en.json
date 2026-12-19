@@ -1,0 +1,138 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Pick the dock to set up.",
+        "data": {
+          "address": "Dock"
+        },
+        "data_description": {
+          "address": "Docks that Home Assistant sees over Bluetooth."
+        }
+      },
+      "bluetooth_confirm": {
+        "description": "Set up {name} ({width}×{height} pixels)?"
+      }
+    },
+    "abort": {
+      "already_configured": "Device is already configured",
+      "no_devices_found": "No devices found on the network",
+      "not_supported": "This device is not a VidaBay dock."
+    }
+  },
+  "entity": {
+    "button": {
+      "send_image": {
+        "name": "Send image"
+      }
+    },
+    "select": {
+      "source": {
+        "name": "Source"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "ready": "Ready",
+          "sending": "Sending",
+          "error": "Error"
+        },
+        "state_attributes": {
+          "progress": {
+            "name": "Progress"
+          },
+          "last_image": {
+            "name": "Last image"
+          },
+          "last_sent": {
+            "name": "Last sent"
+          },
+          "last_duration": {
+            "name": "Last duration"
+          },
+          "last_error": {
+            "name": "Last error"
+          },
+          "reachable": {
+            "name": "Reachable"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "busy": {
+      "message": "The dock is still sending an image."
+    },
+    "no_source": {
+      "message": "Select a source first."
+    },
+    "source_missing": {
+      "message": "The source {detail} is no longer available."
+    },
+    "no_images": {
+      "message": "No images found in {detail}."
+    },
+    "dock_not_found": {
+      "message": "The dock is not in Bluetooth range of Home Assistant."
+    },
+    "connection_failed": {
+      "message": "Could not connect to the dock: {detail}"
+    },
+    "image_not_found": {
+      "message": "The image could not be loaded: {detail}"
+    },
+    "not_an_image": {
+      "message": "The selected media is not an image ({detail})."
+    },
+    "image_too_large": {
+      "message": "The image file is larger than 50 MB."
+    },
+    "unsupported_image": {
+      "message": "The image format is not supported: {detail}"
+    },
+    "no_service": {
+      "message": "The dock does not offer the expected Bluetooth service."
+    },
+    "no_answer": {
+      "message": "The dock did not answer."
+    },
+    "token_rejected": {
+      "message": "The dock rejected the connection ({detail})."
+    },
+    "no_device_info": {
+      "message": "The dock did not report its screen data."
+    },
+    "timeout": {
+      "message": "The Snap did not report a finished image in time. Is a Snap in the dock?"
+    },
+    "refresh_failed": {
+      "message": "The dock could not write the image to the Snap ({detail}). Is the Snap seated correctly?"
+    },
+    "unknown": {
+      "message": "Unexpected error: {detail}"
+    },
+    "cancelled": {
+      "message": "Sending was cancelled."
+    }
+  },
+  "services": {
+    "send_image": {
+      "name": "Send image",
+      "description": "Sends an image to a dock and waits until the Snap shows it.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Dock",
+          "description": "The dock to send to. Can be left empty if there is only one."
+        },
+        "media": {
+          "name": "Image",
+          "description": "The image, for example from Immich or a local media folder."
+        }
+      }
+    }
+  }
+}

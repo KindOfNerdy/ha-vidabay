@@ -1,0 +1,22 @@
+{
+  "domain": "vidabay",
+  "name": "VidaBay Snap Dock",
+  "bluetooth": [
+    {
+      "manufacturer_id": 19788,
+      "service_uuid": "0000fee7-0000-1000-8000-00805f9b34fb",
+      "connectable": true
+    }
+  ],
+  "categories": ["productivity_information.documents_photos"],
+  "codeowners": ["@KindOfNerdy"],
+  "config_flow": true,
+  "connectivity": ["bluetooth"],
+  "dependencies": ["bluetooth_adapters", "media_source", "http"],
+  "documentation": "https://github.com/KindOfNerdy/ha-vidabay",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/KindOfNerdy/ha-vidabay/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

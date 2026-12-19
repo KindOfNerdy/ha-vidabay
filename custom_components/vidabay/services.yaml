@@ -1,0 +1,13 @@
+send_image:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: vidabay
+    media:
+      required: true
+      selector:
+        media:
+          accept:
+            - image/*
