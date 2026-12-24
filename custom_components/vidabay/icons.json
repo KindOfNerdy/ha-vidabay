@@ -3,6 +3,9 @@
     "button": {
       "send_image": {
         "default": "mdi:image-move"
+      },
+      "send_preview": {
+        "default": "mdi:image-refresh"
       }
     },
     "select": {

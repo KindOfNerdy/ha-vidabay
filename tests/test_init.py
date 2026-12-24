@@ -509,7 +509,7 @@ async def test_action_elements_only(hass: HomeAssistant, setup_dock, mock_send) 
         DOMAIN, "send_image", {"elements": elements}, blocking=True
     )
     load.assert_not_awaited()
-    assert transfer.call_args.args == (None, elements)
+    assert transfer.call_args.args == (None, elements, None)
     assert hass.states.get(SENSOR).attributes["last_image"] is None
 
 
@@ -824,4 +824,75 @@ async def test_late_redo_does_not_hide_newer_image(
         release.set()
         await hass.async_block_till_done()
     assert dock.picture == newer
-    assert dock._last_input[1] == new
+    assert dock._last_input.elements == new
+
+
+SEND_PREVIEW = "button.vidabay_dock_send_preview"
+
+
+async def _press(hass: HomeAssistant, entity_id: str) -> None:
+    await hass.services.async_call(
+        BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+
+
+async def test_send_preview_needs_a_preview(hass: HomeAssistant, setup_dock) -> None:
+    """Without a prepared image there is nothing to send again."""
+    with pytest.raises(ServiceValidationError) as err:
+        await _press(hass, SEND_PREVIEW)
+    assert err.value.translation_key == "no_preview"
+
+
+async def test_send_preview_sends_the_preview(
+    hass: HomeAssistant, setup_dock, mock_send
+) -> None:
+    """The button sends the preview's photo and elements, keeping its name."""
+    load, transfer = mock_send
+    elements = [{"type": "emoji", "value": "🤗"}]
+    await hass.services.async_call(
+        DOMAIN,
+        "preview",
+        {
+            "media": {
+                "media_content_id": image_item().media_content_id,
+                "media_content_type": "image/jpeg",
+            },
+            "elements": elements,
+        },
+        blocking=True,
+    )
+    load.reset_mock()
+    await _press(hass, SEND_PREVIEW)
+    await hass.async_block_till_done()
+    load.assert_not_called()  # the photo is not loaded again
+    image, sent, _name = transfer.call_args.args
+    assert image.size == (400, 400)
+    assert sent == elements
+    assert hass.states.get(SENSOR).state == "ready"
+    assert hass.states.get(SENSOR).attributes["last_image"] == "beach.jpg"
+    dock = setup_dock.runtime_data
+    dock.status = "sending"
+    with pytest.raises(ServiceValidationError) as err:
+        await _press(hass, SEND_PREVIEW)
+    assert err.value.translation_key == "busy"
+
+
+async def test_failed_send_keeps_preview_name(
+    hass: HomeAssistant, setup_dock, mock_send
+) -> None:
+    """A send that fails before preparing leaves the preview and its name."""
+    _load, transfer = mock_send
+    media = {"media_content_id": image_item().media_content_id}
+    media["media_content_type"] = "image/jpeg"
+    await hass.services.async_call(DOMAIN, "preview", {"media": media}, blocking=True)
+    transfer.side_effect = SendError("dock_not_found")
+    other = {**media, "media_content_id": image_item("other.jpg").media_content_id}
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN, "send_image", {"media": other}, blocking=True
+        )
+    transfer.side_effect = None
+    transfer.return_value = TransferResult(INFO, 200, 29.1)
+    await _press(hass, SEND_PREVIEW)
+    await hass.async_block_till_done()
+    assert hass.states.get(SENSOR).attributes["last_image"] == "beach.jpg"

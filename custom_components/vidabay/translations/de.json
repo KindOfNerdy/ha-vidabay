@@ -25,6 +25,9 @@
     "button": {
       "send_image": {
         "name": "Bild senden"
+      },
+      "send_preview": {
+        "name": "Vorschau senden"
       }
     },
     "select": {
@@ -164,6 +167,9 @@
     },
     "no_emoji": {
       "message": "Gib 1 bis {max} Emojis ein (andere Zeichen werden nicht gezeichnet)."
+    },
+    "no_preview": {
+      "message": "Erst ein Bild senden oder eine Vorschau erstellen."
     }
   },
   "services": {

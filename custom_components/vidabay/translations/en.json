@@ -25,6 +25,9 @@
     "button": {
       "send_image": {
         "name": "Send image"
+      },
+      "send_preview": {
+        "name": "Send preview"
       }
     },
     "select": {
@@ -164,6 +167,9 @@
     },
     "no_emoji": {
       "message": "Enter 1 to {max} emoji (other characters are not drawn)."
+    },
+    "no_preview": {
+      "message": "Send an image or create a preview first."
     }
   },
   "services": {

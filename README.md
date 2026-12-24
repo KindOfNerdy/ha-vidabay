@@ -48,6 +48,7 @@ This integration is not in the default HACS catalog yet.
 |---|---|
 | **Source** (select) | Immich albums, Immich people and local media folders (each folder and its subfolders). The list refreshes every hour. |
 | **Send image** (button) | Sends a random image of the selected source. Subfolders are included. |
+| **Send preview** (button) | Sends what the **Preview** shows: the same photo, text and emoji with the current picture settings. Handy after adjusting a setting. |
 | **Status** (sensor) | `Ready`, `Sending` or `Error`. Attributes: progress, last image, last sent, last duration, last error, reachable. |
 | **Text** (text) | Greeting the button writes at the bottom of its next image. Emptied once the Snap shows it. |
 | **Emojis** (text) | Up to 8 emoji the button puts at the top right of its next image. Emptied once the Snap shows it. |
@@ -130,7 +131,7 @@ actions:
 
 ### Picture settings
 
-The Snap shows only black, white, yellow and red, so every photo is dithered: mixed colours become a pattern of dots. The settings on the dock's device page change how that looks. They apply to the photo, emoji and stickers, not to text, icons and shapes. When you change one, the **Preview** shows the last image again with the new values after half a second, so you can tune without sending.
+The Snap shows only black, white, yellow and red, so every photo is dithered: mixed colours become a pattern of dots. The settings on the dock's device page change how that looks. They apply to the photo, emoji and stickers, not to text, icons and shapes. When you change one, the **Preview** shows the last image again with the new values after half a second. **Send preview** then puts exactly that on the Snap, without picking a new photo.
 
 | Setting | Range | Default | What it does |
 |---|---|---|---|
@@ -138,7 +139,7 @@ The Snap shows only black, white, yellow and red, so every photo is dithered: mi
 | Contrast | 50 to 200 % | 100 % | More contrast gives larger plain areas. |
 | Saturation | 0 to 400 % | 250 % | Boosts colours, so skin tones reach yellow and red instead of grey dots. |
 | Sharpness | 0 to 300 % | 100 % | Sharpens edges before dithering. |
-| Dithering | Soft, Fine, Off | Soft | `Soft` works like the VidaBay app: calm areas, a bit darker. `Fine` (Floyd-Steinberg) keeps more detail but looks grainy. `Off` takes the nearest colour, like a poster. |
+| Dithering | Soft, Fine, Off | Soft | `Soft` works like the VidaBay app: calm areas, a bit darker. `Fine` (Floyd-Steinberg) keeps more detail but looks grainy. `Off` takes the nearest colour: fine for graphics, not for photos. |
 
 ## How it works
 
