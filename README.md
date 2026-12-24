@@ -49,8 +49,8 @@ This integration is not in the default HACS catalog yet.
 | **Source** (select) | Immich albums, Immich people and local media folders (each folder and its subfolders). The list refreshes every hour. |
 | **Send image** (button) | Sends a random image of the selected source. Subfolders are included. |
 | **Status** (sensor) | `Ready`, `Sending` or `Error`. Attributes: progress, last image, last sent, last duration, last error, reachable. |
-| **Text** (text) | Greeting the button writes at the bottom of its image. Empty = none. |
-| **Emojis** (text) | Up to 8 emoji the button puts at the top right. Empty = none. |
+| **Text** (text) | Greeting the button writes at the bottom of its next image. Emptied once the Snap shows it. |
+| **Emojis** (text) | Up to 8 emoji the button puts at the top right of its next image. Emptied once the Snap shows it. |
 | **Preview** (image) | The last image prepared for the Snap, in its four colours: what was sent, or what `vidabay.preview` made. |
 
 A transfer takes about 30 seconds. Pressing the button again meanwhile is refused.
@@ -108,7 +108,7 @@ Elements follow the [OpenDisplay Language](https://opendisplay.org/protocol/open
 
 `rectangle`, `circle`, `ellipse` and `line` work as well; other ODL types are not accepted. Text and icons go up to 200 px, emoji up to the screen height. Text, icons and shapes are drawn after dithering in the screen's own colours, so they stay sharp; they always lie on top of emoji and stickers. Emoji and stickers are dithered together with the photo. Stickers only come from media sources: URLs and file paths are refused. Values can use templates, e.g. `value: "{{ now().strftime('%d.%m.') }}"`.
 
-The button uses the **Text** and **Emojis** entities with fixed positions: emoji at the top right, text at the bottom, wrapped if it is long.
+The button uses the **Text** and **Emojis** entities with fixed positions: emoji at the top right, text at the bottom, wrapped if it is long. Both are emptied after a successful send; after an error they stay for the next try.
 
 ### Action `vidabay.preview`
 

@@ -237,7 +237,7 @@ class VidaBayDock:
         self._set_sending()
         self.entry.async_create_background_task(
             self.hass,
-            self._async_run(media_id, self.button_elements(), random_pick=True),
+            self._async_run_button(media_id, dict(self.overlay)),
             "vidabay_send",
         )
 
@@ -271,6 +271,15 @@ class VidaBayDock:
         self.progress = 0
         self._notify()
 
+    async def _async_run_button(self, media_id: str, used: dict[str, str]) -> None:
+        """Send for the button; afterwards its text fields start empty again."""
+        if await self._async_run(media_id, self.button_elements(), random_pick=True):
+            # Leave values typed in while sending.
+            for key, value in used.items():
+                if self.overlay.get(key) == value:
+                    self.overlay[key] = ""
+            self._notify()
+
     async def _async_run(
         self,
         media_id: str | None,
@@ -278,7 +287,8 @@ class VidaBayDock:
         *,
         random_pick: bool,
         raise_errors: bool = False,
-    ) -> None:
+    ) -> bool:
+        """Send and update the status; True if the Snap shows the image."""
         started = dt_util.utcnow()
         try:
             title = None
@@ -296,7 +306,7 @@ class VidaBayDock:
             if raise_errors:
                 raise
             _LOGGER.warning("Sending to %s failed: %s", self.name, err.reason)
-            return
+            return False
         except asyncio.CancelledError:
             self._finish_error(SendError("cancelled"))
             raise
@@ -305,7 +315,7 @@ class VidaBayDock:
             _LOGGER.exception("Unexpected error while sending to %s", self.name)
             if raise_errors:
                 raise SendError("unknown", str(err)) from err
-            return
+            return False
         self.status = STATUS_READY
         self.progress = 100
         self.last_error = self.last_error_detail = None
@@ -315,6 +325,7 @@ class VidaBayDock:
         if media_id:
             self._last_media_id = media_id
         self._notify()
+        return True
 
     @callback
     def _finish_error(self, err: SendError) -> None:

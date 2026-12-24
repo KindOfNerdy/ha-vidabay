@@ -470,6 +470,26 @@ async def test_button_sends_overlay(hass: HomeAssistant, setup_dock, mock_send) 
     assert [(e["type"], e["value"]) for e in elements] == [
         ("text", "Frohe Weihnachten")
     ]
+    assert hass.states.get(TEXT).state == ""  # emptied after a successful send
+
+
+async def test_overlay_kept_after_failed_send(
+    hass: HomeAssistant, setup_dock, mock_send
+) -> None:
+    """After an error the text stays, so pressing again retries it."""
+    _load, transfer = mock_send
+    transfer.side_effect = SendError("dock_not_found")
+    await _select_source(hass, setup_dock)
+    await _set_text(hass, TEXT, "Hallo")
+    with patch(
+        "custom_components.vidabay.device.async_random_image",
+        AsyncMock(return_value=image_item()),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: BUTTON}, blocking=True
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(TEXT).state == "Hallo"
 
 
 async def test_action_elements_only(hass: HomeAssistant, setup_dock, mock_send) -> None:
