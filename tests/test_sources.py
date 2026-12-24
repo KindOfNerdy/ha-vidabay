@@ -13,13 +13,9 @@ from PIL import Image
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.vidabay import sources
+from custom_components.vidabay import protocol as sp, sources
 from custom_components.vidabay.device import FALLBACK_INFO
-from custom_components.vidabay.images import (
-    ImageError,
-    async_load_image,
-    build_image_data,
-)
+from custom_components.vidabay.images import ImageError, async_load_image
 
 
 def _jpeg(path: Path, colour: str = "red") -> None:
@@ -88,7 +84,8 @@ async def test_load_local_image(hass: HomeAssistant, media_dir: Path) -> None:
     )
     image = await async_load_image(hass, item.media_content_id)
     assert image.size == (60, 40)
-    data = await hass.async_add_executor_job(build_image_data, image, FALLBACK_INFO)
+    target = sp.target_from_device_info(FALLBACK_INFO)
+    data = await hass.async_add_executor_job(sp.image_bytes, image, target)
     assert len(data) == 40000
     assert set(data) == {0x55}  # white everywhere
 

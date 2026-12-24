@@ -61,6 +61,19 @@
           }
         }
       }
+    },
+    "image": {
+      "preview": {
+        "name": "Vorschau"
+      }
+    },
+    "text": {
+      "text": {
+        "name": "Text"
+      },
+      "emojis": {
+        "name": "Emojis"
+      }
     }
   },
   "exceptions": {
@@ -117,12 +130,24 @@
     },
     "cancelled": {
       "message": "Das Senden wurde abgebrochen."
+    },
+    "nothing_to_send": {
+      "message": "Wähle ein Bild, Elemente oder beides."
+    },
+    "invalid_elements": {
+      "message": "Ein Element lässt sich nicht zeichnen: {detail}"
+    },
+    "sticker_source": {
+      "message": "Sticker (dlimg) müssen aus einer Medienquelle kommen (media-source://…), nicht aus {detail}."
+    },
+    "no_emoji": {
+      "message": "Gib 1 bis {max} Emojis ein (andere Zeichen werden nicht gezeichnet)."
     }
   },
   "services": {
     "send_image": {
       "name": "Bild senden",
-      "description": "Schickt ein Bild an ein Dock und wartet, bis der Snap es zeigt.",
+      "description": "Schickt ein Bild an ein Dock und wartet, bis der Snap es zeigt. Text, Emojis, Icons und Sticker lassen sich darüberlegen.",
       "fields": {
         "config_entry_id": {
           "name": "Dock",
@@ -130,7 +155,29 @@
         },
         "media": {
           "name": "Bild",
-          "description": "Das Bild, zum Beispiel aus Immich oder einem lokalen Medienordner."
+          "description": "Das Bild, zum Beispiel aus Immich oder einem lokalen Medienordner. Ohne Bild landen die Elemente auf Weiß."
+        },
+        "elements": {
+          "name": "Elemente",
+          "description": "Wird über das Bild gezeichnet: Liste von Elementen wie text, emoji, icon (mdi:…) oder dlimg (Sticker aus einer Medienquelle). Positionen in Pixeln oder %. Siehe README."
+        }
+      }
+    },
+    "preview": {
+      "name": "Vorschau erstellen",
+      "description": "Bereitet das Bild wie zum Senden vor und zeigt es in der Vorschau-Entität, ohne zu senden. Gibt es auf Wunsch als PNG-Data-URL zurück.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Dock",
+          "description": "Das Dock, dessen Bildschirm in der Vorschau gezeigt wird. Kann bei nur einem Dock leer bleiben."
+        },
+        "media": {
+          "name": "Bild",
+          "description": "Das Bild, zum Beispiel aus Immich oder einem lokalen Medienordner. Ohne Bild landen die Elemente auf Weiß."
+        },
+        "elements": {
+          "name": "Elemente",
+          "description": "Wird über das Bild gezeichnet: Liste von Elementen wie text, emoji, icon (mdi:…) oder dlimg (Sticker aus einer Medienquelle). Positionen in Pixeln oder %. Siehe README."
         }
       }
     }

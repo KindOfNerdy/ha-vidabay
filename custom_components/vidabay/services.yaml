@@ -6,8 +6,35 @@ send_image:
         config_entry:
           integration: vidabay
     media:
-      required: true
+      required: false
       selector:
         media:
           accept:
             - image/*
+    elements:
+      required: false
+      example: >-
+        [{"type": "emoji", "value": "❤️", "x": "92%", "y": "6%", "anchor": "rt", "size": "18%"},
+        {"type": "text", "value": "Hello!", "x": "50%", "y": "96%", "anchor": "md", "size": 32, "color": "red"}]
+      selector:
+        object:
+preview:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: vidabay
+    media:
+      required: false
+      selector:
+        media:
+          accept:
+            - image/*
+    elements:
+      required: false
+      example: >-
+        [{"type": "emoji", "value": "❤️", "x": "92%", "y": "6%", "anchor": "rt", "size": "18%"},
+        {"type": "text", "value": "Hello!", "x": "50%", "y": "96%", "anchor": "md", "size": 32, "color": "red"}]
+      selector:
+        object:

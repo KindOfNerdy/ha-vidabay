@@ -18,11 +18,27 @@
           "sending": "mdi:image-sync"
         }
       }
+    },
+    "image": {
+      "preview": {
+        "default": "mdi:image-frame"
+      }
+    },
+    "text": {
+      "text": {
+        "default": "mdi:format-text"
+      },
+      "emojis": {
+        "default": "mdi:emoticon-happy-outline"
+      }
     }
   },
   "services": {
     "send_image": {
       "service": "mdi:image-move"
+    },
+    "preview": {
+      "service": "mdi:image-search"
     }
   }
 }

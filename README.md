@@ -4,7 +4,7 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/KindOfNerdy/ha-vidabay?style=social)](https://github.com/KindOfNerdy/ha-vidabay)
 
-Send photos from Home Assistant to a **VidaBay Snap**, the battery-free e-ink fridge magnet, while it sits in the **VidaBay Bluetooth Image Dock**. Pick an Immich album, an Immich person or a local media folder, press a button, and a random photo from it shows up on the Snap. Automations can send a specific image too.
+Send photos from Home Assistant to a **VidaBay Snap**, the battery-free e-ink fridge magnet, while it sits in the **VidaBay Bluetooth Image Dock**. Pick an Immich album, an Immich person or a local media folder, press a button, and a random photo from it shows up on the Snap. Put a greeting, colour emoji or a sticker on top if you like. Automations can send a specific image too.
 
 Everything runs locally over Bluetooth. No VidaBay app, account or cloud is involved.
 
@@ -49,6 +49,9 @@ This integration is not in the default HACS catalog yet.
 | **Source** (select) | Immich albums, Immich people and local media folders (each folder and its subfolders). The list refreshes every hour. |
 | **Send image** (button) | Sends a random image of the selected source. Subfolders are included. |
 | **Status** (sensor) | `Ready`, `Sending` or `Error`. Attributes: progress, last image, last sent, last duration, last error, reachable. |
+| **Text** (text) | Greeting the button writes at the bottom of its image. Empty = none. |
+| **Emojis** (text) | Up to 8 emoji the button puts at the top right. Empty = none. |
+| **Preview** (image) | The last image prepared for the Snap, in its four colours: what was sent, or what `vidabay.preview` made. |
 
 A transfer takes about 30 seconds. Pressing the button again meanwhile is refused.
 
@@ -66,6 +69,51 @@ data:
 
 With more than one dock, add `config_entry_id` to pick the dock.
 
+### Text, emoji and stickers
+
+Add `elements` to draw on top of the image. Leave out `media` to draw on white.
+
+```yaml
+action: vidabay.send_image
+data:
+  media:
+    media_content_id: media-source://media_source/local/photos/beach.jpg
+    media_content_type: image/jpeg
+  elements:
+    - type: emoji
+      value: "❤️🤗"
+      x: 96%
+      y: 4%
+      anchor: rt
+      size: 18%
+    - type: text
+      value: "Happy birthday!"
+      x: 50%
+      y: 96%
+      anchor: md
+      size: 32
+      color: red
+      stroke_width: 3
+      stroke_fill: white
+```
+
+Elements follow the [OpenDisplay Language](https://opendisplay.org/protocol/open-display-language.html), drawn by [odl-renderer](https://github.com/OpenDisplay/odl-renderer). Positions and sizes take pixels or percentages of the 400 × 400 screen. The ones you'll use most:
+
+| Type | What it draws | Main fields |
+|---|---|---|
+| `text` | Text in `black`, `white`, `yellow` or `red` | `value`, `x`, `y`, `size`, `color`, `anchor`, `max_width`, `stroke_width`, `stroke_fill` |
+| `emoji` | Colour emoji (Noto Color Emoji), up to 8 per element | `value`, `x`, `y`, `size` (height), `anchor` (`l`/`m`/`r` + `t`/`m`/`b`), `rotate` |
+| `icon` | A [Material Design Icon](https://pictogrammers.com/library/mdi/) | `value` (e.g. `mdi:heart`), `x`, `y`, `size`, `color` |
+| `dlimg` | A sticker: another image, PNG transparency kept | `url` (`media-source://…`), `x`, `y`, `xsize`, `ysize`, `resize_method`, `rotate` |
+
+`rectangle`, `circle`, `ellipse` and `line` work as well; other ODL types are not accepted. Text and icons go up to 200 px, emoji up to the screen height. Text, icons and shapes are drawn after dithering in the screen's own colours, so they stay sharp; they always lie on top of emoji and stickers. Emoji and stickers are dithered together with the photo. Stickers only come from media sources: URLs and file paths are refused. Values can use templates, e.g. `value: "{{ now().strftime('%d.%m.') }}"`.
+
+The button uses the **Text** and **Emojis** entities with fixed positions: emoji at the top right, text at the bottom, wrapped if it is long.
+
+### Action `vidabay.preview`
+
+Takes the same fields as `vidabay.send_image`, but only prepares the image and shows it in the **Preview** entity. Nothing is sent, so you can try out positions before the dock is in range. With `response_variable` it also returns the image as PNG data URL.
+
 ### Example: a new photo every morning
 
 ```yaml
@@ -80,7 +128,7 @@ actions:
 
 ## How it works
 
-The dock is a Bluetooth-to-NFC bridge. Home Assistant connects to it, proves it is allowed to (a check value derived from the dock's own Bluetooth address), and the dock reports its screen size and colours. The integration crops the photo to the screen, boosts the colours and dithers it onto the Snap's four colours. Then it sends the image in small packets; the dock writes it to the Snap over NFC and reports the progress.
+The dock is a Bluetooth-to-NFC bridge. Home Assistant connects to it, proves it is allowed to (a check value derived from the dock's own Bluetooth address), and the dock reports its screen size and colours. The integration crops the photo to the screen, adds emoji and stickers, boosts the colours and dithers it onto the Snap's four colours. Text, icons and shapes come on top in the screen's pure colours. Then it sends the image in small packets; the dock writes it to the Snap over NFC and reports the progress.
 
 ## Troubleshooting
 
@@ -108,4 +156,4 @@ Enjoying the integration? A ⭐ on GitHub helps others find it, or [buy me a cof
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The bundled emoji font [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) is licensed under the [SIL Open Font License 1.1](custom_components/vidabay/fonts/OFL.txt).

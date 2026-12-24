@@ -61,6 +61,19 @@
           }
         }
       }
+    },
+    "image": {
+      "preview": {
+        "name": "Preview"
+      }
+    },
+    "text": {
+      "text": {
+        "name": "Text"
+      },
+      "emojis": {
+        "name": "Emojis"
+      }
     }
   },
   "exceptions": {
@@ -117,12 +130,24 @@
     },
     "cancelled": {
       "message": "Sending was cancelled."
+    },
+    "nothing_to_send": {
+      "message": "Choose an image, add elements, or both."
+    },
+    "invalid_elements": {
+      "message": "An element cannot be drawn: {detail}"
+    },
+    "sticker_source": {
+      "message": "Stickers (dlimg) must come from a media source (media-source://…), not from {detail}."
+    },
+    "no_emoji": {
+      "message": "Enter 1 to {max} emoji (other characters are not drawn)."
     }
   },
   "services": {
     "send_image": {
       "name": "Send image",
-      "description": "Sends an image to a dock and waits until the Snap shows it.",
+      "description": "Sends an image to a dock and waits until the Snap shows it. Text, emoji, icons and stickers can be drawn on top.",
       "fields": {
         "config_entry_id": {
           "name": "Dock",
@@ -130,7 +155,29 @@
         },
         "media": {
           "name": "Image",
-          "description": "The image, for example from Immich or a local media folder."
+          "description": "The image, for example from Immich or a local media folder. Without an image the elements are drawn on white."
+        },
+        "elements": {
+          "name": "Elements",
+          "description": "Drawn on top of the image: list of elements like text, emoji, icon (mdi:…) or dlimg (sticker from a media source). Positions in pixels or %. See the README."
+        }
+      }
+    },
+    "preview": {
+      "name": "Preview image",
+      "description": "Prepares the image like for sending and shows it in the preview entity, without sending. Optionally returns it as PNG data URL.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Dock",
+          "description": "The dock whose screen is previewed. Can be left empty if there is only one."
+        },
+        "media": {
+          "name": "Image",
+          "description": "The image, for example from Immich or a local media folder. Without an image the elements are drawn on white."
+        },
+        "elements": {
+          "name": "Elements",
+          "description": "Drawn on top of the image: list of elements like text, emoji, icon (mdi:…) or dlimg (sticker from a media source). Positions in pixels or %. See the README."
         }
       }
     }

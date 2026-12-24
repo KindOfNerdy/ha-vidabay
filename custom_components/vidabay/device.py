@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bleak.exc import BleakError
 from bleak_retry_connector import (
@@ -23,15 +23,20 @@ from homeassistant.util import dt as dt_util
 from PIL import Image
 
 from . import protocol as sp
+from .compose import ElementError, Stickers, async_compose, to_png
 from .const import (
+    BUTTON_EMOJI_ELEMENT,
+    BUTTON_TEXT_ELEMENT,
     DOMAIN,
+    OVERLAY_EMOJIS,
+    OVERLAY_TEXT,
     SEND_TIMEOUT,
     SOURCE_REFRESH_INTERVAL,
     STATUS_ERROR,
     STATUS_READY,
     STATUS_SENDING,
 )
-from .images import ImageError, async_load_image, build_image_data
+from .images import ImageError, async_load_image
 from .sources import async_list_sources, async_random_image
 from .transfer import TransferError, TransferResult, async_send_image
 
@@ -39,6 +44,18 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# Reasons caused by what the caller asked for, not by a failure.
+INPUT_ERRORS = frozenset(
+    {
+        "invalid_elements",
+        "sticker_source",
+        "image_not_found",
+        "not_an_image",
+        "image_too_large",
+        "unsupported_image",
+    }
+)
 
 # Screen assumed until the dock reports its own data (what the dock sends).
 FALLBACK_INFO = sp.DeviceInfo("", 400, 400, 4, 0x10, sp.CHUNK_SIZE, 0)
@@ -94,6 +111,12 @@ class VidaBayDock:
         self.last_image: str | None = None
         self.last_sent: datetime | None = None
         self._last_media_id: str | None = None
+
+        # What the button puts on its random image, by text entity key.
+        self.overlay: dict[str, str] = {}
+        # Last image prepared for the Snap (preview or sent), as PNG.
+        self.picture: bytes | None = None
+        self.picture_updated: datetime | None = None
         self._listeners: list[CALLBACK_TYPE] = []
 
     # --- listeners ---------------------------------------------------------
@@ -179,6 +202,23 @@ class VidaBayDock:
         self.selected = label
         self._notify()
 
+    @callback
+    def async_set_overlay(self, key: str, value: str) -> None:
+        """Set the button's text ("text") or emoji ("emojis")."""
+        self.overlay[key] = value
+        self._notify()
+
+    def button_elements(self) -> list[dict[str, Any]]:
+        """Elements for the button: emoji top right, text at the bottom."""
+        elements = []
+        for key, template in (
+            (OVERLAY_EMOJIS, BUTTON_EMOJI_ELEMENT),
+            (OVERLAY_TEXT, BUTTON_TEXT_ELEMENT),
+        ):
+            if value := self.overlay.get(key, "").strip():
+                elements.append({**template, "value": value})
+        return elements
+
     # --- sending -----------------------------------------------------------
 
     async def async_start_random(self) -> None:
@@ -196,15 +236,34 @@ class VidaBayDock:
             raise _user_error("busy")
         self._set_sending()
         self.entry.async_create_background_task(
-            self.hass, self._async_run(media_id, random_pick=True), "vidabay_send"
+            self.hass,
+            self._async_run(media_id, self.button_elements(), random_pick=True),
+            "vidabay_send",
         )
 
-    async def async_send_media(self, media_id: str) -> None:
-        """Send one given image and wait until the Snap shows it."""
+    async def async_send_media(
+        self, media_id: str | None, elements: list[dict[str, Any]]
+    ) -> None:
+        """Send one given image (or only elements) and wait until the Snap shows it."""
         if self.status == STATUS_SENDING:
             raise _user_error("busy")
         self._set_sending()
-        await self._async_run(media_id, random_pick=False, raise_errors=True)
+        await self._async_run(media_id, elements, random_pick=False, raise_errors=True)
+
+    async def async_preview(
+        self, media_id: str | None, elements: list[dict[str, Any]]
+    ) -> bytes:
+        """Prepare the image like for sending, show it in the preview, return PNG."""
+        if self.status == STATUS_SENDING:
+            raise _user_error("busy")  # the preview shows what is being sent
+        try:
+            image = await self._async_load(media_id)
+            _, png = await self._async_prepare(image, elements, self._assumed_info())
+        except SendError as err:
+            if err.reason in INPUT_ERRORS:
+                raise _user_error(err.reason, err.detail) from err
+            raise
+        return png
 
     @callback
     def _set_sending(self) -> None:
@@ -213,12 +272,17 @@ class VidaBayDock:
         self._notify()
 
     async def _async_run(
-        self, media_id: str, *, random_pick: bool, raise_errors: bool = False
+        self,
+        media_id: str | None,
+        elements: list[dict[str, Any]],
+        *,
+        random_pick: bool,
+        raise_errors: bool = False,
     ) -> None:
         started = dt_util.utcnow()
         try:
             title = None
-            if random_pick:
+            if random_pick and media_id is not None:
                 item = await async_random_image(
                     self.hass, media_id, avoid=self._last_media_id
                 )
@@ -226,7 +290,7 @@ class VidaBayDock:
                     raise SendError("no_images", self.selected or "")
                 media_id, title = item.media_content_id, item.title
             image = await self._async_load(media_id)
-            await self._async_transfer(image)
+            await self._async_transfer(image, elements)
         except SendError as err:
             self._finish_error(err)
             if raise_errors:
@@ -246,9 +310,10 @@ class VidaBayDock:
         self.progress = 100
         self.last_error = self.last_error_detail = None
         self.last_duration = round((dt_util.utcnow() - started).total_seconds(), 1)
-        self.last_image = title or image_name(media_id)
+        self.last_image = title or (image_name(media_id) if media_id else None)
         self.last_sent = dt_util.utcnow()
-        self._last_media_id = media_id
+        if media_id:
+            self._last_media_id = media_id
         self._notify()
 
     @callback
@@ -258,13 +323,38 @@ class VidaBayDock:
         self.last_error_detail = err.detail or None
         self._notify()
 
-    async def _async_load(self, media_id: str) -> Image.Image:
+    async def _async_load(self, media_id: str | None) -> Image.Image | None:
+        if media_id is None:
+            return None  # only elements, on white
         try:
             return await async_load_image(self.hass, media_id)
         except ImageError as err:
             raise SendError(err.reason, err.detail) from err
 
-    async def _async_transfer(self, image: Image.Image) -> TransferResult:
+    async def _async_prepare(
+        self,
+        image: Image.Image | None,
+        elements: list[dict[str, Any]],
+        info: sp.DeviceInfo,
+        stickers: Stickers | None = None,
+    ) -> tuple[bytes, bytes]:
+        """Compose for the screen in info and show it; return (packed data, PNG)."""
+        target = sp.target_from_device_info(info)
+        try:
+            screen = await async_compose(self.hass, image, elements, target, stickers)
+        except (ElementError, ImageError) as err:
+            raise SendError(err.reason, err.detail) from err
+        data, png = await self.hass.async_add_executor_job(
+            lambda: (sp.screen_bytes(screen, target), to_png(screen))
+        )
+        self.picture = png
+        self.picture_updated = dt_util.utcnow()
+        self._notify()
+        return data, png
+
+    async def _async_transfer(
+        self, image: Image.Image | None, elements: list[dict[str, Any]]
+    ) -> TransferResult:
         ble_device = bluetooth.async_ble_device_from_address(
             self.hass, self.address, connectable=True
         )
@@ -274,14 +364,14 @@ class VidaBayDock:
         # Prepare the image for the screen the dock announces before
         # connecting; rebuild only if the dock then reports another screen.
         assumed = self._assumed_info()
-        prepared = await self.hass.async_add_executor_job(
-            build_image_data, image, assumed
-        )
+        stickers: Stickers = {}
+        prepared, _ = await self._async_prepare(image, elements, assumed, stickers)
 
         async def build(info: sp.DeviceInfo) -> bytes:
             if _same_screen(info, assumed):
                 return prepared
-            return await self.hass.async_add_executor_job(build_image_data, image, info)
+            data, _ = await self._async_prepare(image, elements, info, stickers)
+            return data
 
         try:
             client = await establish_connection(

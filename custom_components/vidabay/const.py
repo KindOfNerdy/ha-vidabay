@@ -9,7 +9,9 @@ MANUFACTURER: Final = "VidaBay"
 MODEL: Final = "Bluetooth Image Dock"
 
 SERVICE_SEND_IMAGE: Final = "send_image"
+SERVICE_PREVIEW: Final = "preview"
 ATTR_MEDIA: Final = "media"
+ATTR_ELEMENTS: Final = "elements"
 
 STATUS_READY: Final = "ready"
 STATUS_SENDING: Final = "sending"
@@ -24,3 +26,28 @@ RANDOM_MAX_IMAGES: Final = 2000
 
 MAX_IMAGE_BYTES: Final = 50 * 1024 * 1024
 SEND_TIMEOUT: Final = 180  # seconds for one whole transfer
+
+# Text entities for the button and what it draws when they are filled.
+OVERLAY_TEXT: Final = "text"
+OVERLAY_EMOJIS: Final = "emojis"
+BUTTON_EMOJI_ELEMENT: Final = {
+    "type": "emoji",
+    "x": "96%",
+    "y": "4%",
+    "anchor": "rt",
+    "size": "18%",
+}
+BUTTON_TEXT_ELEMENT: Final = {
+    "type": "text",
+    "x": "50%",
+    "y": "96%",
+    "anchor": "md",  # wrapped text needs a middle/baseline anchor in Pillow
+    "align": "center",
+    "size": 32,
+    "max_width": "94%",
+    "color": "black",
+    "stroke_width": 3,
+    "stroke_fill": "white",
+}
+MAX_TEXT_LENGTH: Final = 100
+MAX_EMOJI_LENGTH: Final = 40  # characters; sequences need several each

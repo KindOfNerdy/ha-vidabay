@@ -12,3 +12,4 @@ habluetooth==7.2.1
 aiousbwatcher==1.1.2
 serialx==1.15.1
 aiohasupervisor==0.11.0
+odl-renderer[icons]==0.5.19

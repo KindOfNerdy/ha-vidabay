@@ -21,7 +21,6 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from PIL import Image, UnidentifiedImageError
 
-from . import protocol as sp
 from .const import MAX_IMAGE_BYTES
 
 _LOGGER = logging.getLogger(__name__)
@@ -117,13 +116,3 @@ def decode_image(raw: bytes) -> Image.Image:
     ) as err:
         raise ImageError("unsupported_image", str(err)) from err
     return image
-
-
-def build_image_data(
-    image: Image.Image,
-    device_info: sp.DeviceInfo,
-    saturation: float = sp.DEFAULT_SATURATION,
-) -> bytes:
-    """Prepare and pack the image for the screen the dock reported (executor)."""
-    target = sp.target_from_device_info(device_info)
-    return sp.image_bytes(image, target, saturation)

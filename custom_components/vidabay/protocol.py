@@ -144,6 +144,44 @@ def target_from_device_info(
     return Target(info.width, info.height, info.color_model, mod_type, rotate, mirror)
 
 
+def fit_image(img: Image.Image, target: Target) -> Image.Image:
+    """Turn by EXIF, then crop/scale to fill the target size (RGB)."""
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    return ImageOps.fit(img, (target.width, target.height), Image.Resampling.LANCZOS)
+
+
+def enhance(
+    img: Image.Image, saturation: float = 1.0, contrast: float = 1.0
+) -> Image.Image:
+    """Boost colours before dithering; 1.0 = off."""
+    if saturation != 1.0:
+        img = ImageEnhance.Color(img).enhance(saturation)
+    if contrast != 1.0:
+        img = ImageEnhance.Contrast(img).enhance(contrast)
+    return img
+
+
+def palette_image(target: Target) -> Image.Image:
+    """Palette of the target screen, as Pillow's quantize() wants it."""
+    colors = PALETTE_6 if target.color_model == SIX_COLOR_MODEL else PALETTE_4
+    pal_img = Image.new("P", (1, 1))
+    flat = [c for rgb in colors for c in rgb]
+    pal_img.putpalette(flat + flat[:3] * (256 - len(colors)))
+    return pal_img
+
+
+def dither(img: Image.Image, target: Target) -> Image.Image:
+    """Dither an RGB image onto the e-ink palette (mode "P")."""
+    return img.quantize(
+        palette=palette_image(target), dither=Image.Dither.FLOYDSTEINBERG
+    )
+
+
+def nearest(img: Image.Image, target: Target) -> Image.Image:
+    """Map every pixel to the closest palette colour, without dithering (mode "P")."""
+    return img.quantize(palette=palette_image(target), dither=Image.Dither.NONE)
+
+
 def prepare_image(
     img: Image.Image, target: Target, saturation: float = 1.0, contrast: float = 1.0
 ) -> Image.Image:
@@ -151,17 +189,7 @@ def prepare_image(
 
     saturation/contrast > 1 boost colours before dithering, 1.0 = off.
     """
-    img = ImageOps.exif_transpose(img).convert("RGB")
-    img = ImageOps.fit(img, (target.width, target.height), Image.Resampling.LANCZOS)
-    if saturation != 1.0:
-        img = ImageEnhance.Color(img).enhance(saturation)
-    if contrast != 1.0:
-        img = ImageEnhance.Contrast(img).enhance(contrast)
-    colors = PALETTE_6 if target.color_model == SIX_COLOR_MODEL else PALETTE_4
-    pal_img = Image.new("P", (1, 1))
-    flat = [c for rgb in colors for c in rgb]
-    pal_img.putpalette(flat + flat[:3] * (256 - len(colors)))
-    return img.quantize(palette=pal_img, dither=Image.Dither.FLOYDSTEINBERG)
+    return dither(enhance(fit_image(img, target), saturation, contrast), target)
 
 
 def orient(img: Image.Image, target: Target) -> Image.Image:
@@ -211,7 +239,11 @@ def image_bytes(
     img: Image.Image, target: Target, saturation: float = 1.0, contrast: float = 1.0
 ) -> bytes:
     """Prepare, orient and pack an image for the target screen."""
-    prepared = prepare_image(img, target, saturation, contrast)
+    return screen_bytes(prepare_image(img, target, saturation, contrast), target)
+
+
+def screen_bytes(prepared: Image.Image, target: Target) -> bytes:
+    """Orient and pack an already dithered image (mode "P")."""
     return pack(orient(prepared, target), target)
 
 

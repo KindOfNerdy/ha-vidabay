@@ -14,9 +14,10 @@ from homeassistant.components.select import (
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from PIL import Image
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -362,7 +363,7 @@ async def test_cancelled_action_resets_status(
     transfer.side_effect = asyncio.CancelledError
     with pytest.raises(asyncio.CancelledError):
         await setup_dock.runtime_data.async_send_media(
-            "media-source://media_source/local/a.jpg"
+            "media-source://media_source/local/a.jpg", []
         )
     assert setup_dock.runtime_data.status == "error"
     assert setup_dock.runtime_data.last_error == "cancelled"
@@ -415,3 +416,214 @@ def test_redact_mac_any_form() -> None:
         ADDRESS.replace(":", "-"),
     ):
         assert _redact_mac(f"Device {form} gone", ADDRESS) == f"Device {REDACTED} gone"
+
+
+TEXT = "text.vidabay_dock_text"
+EMOJIS = "text.vidabay_dock_emojis"
+PREVIEW = "image.vidabay_dock_preview"
+
+
+async def _set_text(hass: HomeAssistant, entity_id: str, value: str) -> None:
+    await hass.services.async_call(
+        "text", "set_value", {ATTR_ENTITY_ID: entity_id, "value": value}, blocking=True
+    )
+
+
+async def test_overlay_entities(hass: HomeAssistant, setup_dock) -> None:
+    """Text and emoji fields exist and feed the button's elements."""
+    dock = setup_dock.runtime_data
+    assert dock.button_elements() == []
+    await _set_text(hass, TEXT, "Hallo")
+    await _set_text(hass, EMOJIS, "❤️🤗")
+    assert hass.states.get(TEXT).state == "Hallo"
+    assert hass.states.get(EMOJIS).state == "❤️🤗"
+    kinds = [(e["type"], e["value"]) for e in dock.button_elements()]
+    assert kinds == [("emoji", "❤️🤗"), ("text", "Hallo")]
+    await _set_text(hass, TEXT, "")
+    assert [e["type"] for e in dock.button_elements()] == ["emoji"]
+
+
+async def test_emoji_field_needs_emoji(hass: HomeAssistant, setup_dock) -> None:
+    """Letters only, or too many emoji, are refused."""
+    for value in ("abc", "🤗" * 9):
+        with pytest.raises(ServiceValidationError) as err:
+            await _set_text(hass, EMOJIS, value)
+        assert err.value.translation_key == "no_emoji"
+    await _set_text(hass, EMOJIS, "")  # empty is fine
+    assert hass.states.get(EMOJIS).state == ""
+
+
+async def test_button_sends_overlay(hass: HomeAssistant, setup_dock, mock_send) -> None:
+    """The button draws the text fields onto its random image."""
+    _load, transfer = mock_send
+    await _select_source(hass, setup_dock)
+    await _set_text(hass, TEXT, "Frohe Weihnachten")
+    with patch(
+        "custom_components.vidabay.device.async_random_image",
+        AsyncMock(return_value=image_item()),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: BUTTON}, blocking=True
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+    elements = transfer.call_args.args[1]
+    assert [(e["type"], e["value"]) for e in elements] == [
+        ("text", "Frohe Weihnachten")
+    ]
+
+
+async def test_action_elements_only(hass: HomeAssistant, setup_dock, mock_send) -> None:
+    """Elements without an image are sent on white."""
+    load, transfer = mock_send
+    elements = [{"type": "text", "value": "Hi", "x": 10, "y": 10}]
+    await hass.services.async_call(
+        DOMAIN, "send_image", {"elements": elements}, blocking=True
+    )
+    load.assert_not_awaited()
+    assert transfer.call_args.args == (None, elements)
+    assert hass.states.get(SENSOR).attributes["last_image"] is None
+
+
+async def test_action_needs_something(hass: HomeAssistant, setup_dock) -> None:
+    """Neither image nor elements is a validation error."""
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(DOMAIN, "send_image", {}, blocking=True)
+    assert err.value.translation_key == "nothing_to_send"
+
+
+@pytest.mark.parametrize(
+    "elements",
+    [
+        [{"type": "video"}],
+        ["text"],
+        [{"type": "text", "value": "x", "x": 0, "y": 0}] * 51,
+    ],
+)
+async def test_action_checks_elements(
+    hass: HomeAssistant, setup_dock, elements: list
+) -> None:
+    """Unknown types, non-mappings and too many elements are refused."""
+    with pytest.raises((probatio.Invalid, ServiceValidationError)):
+        await hass.services.async_call(
+            DOMAIN, "send_image", {"elements": elements}, blocking=True
+        )
+
+
+async def test_preview_action(hass: HomeAssistant, setup_dock, hass_client) -> None:
+    """The preview renders without sending, shows it and returns a data URL."""
+    assert hass.states.get(PREVIEW).state == "unknown"
+    with patch(
+        "custom_components.vidabay.device.VidaBayDock._async_transfer"
+    ) as transfer:
+        response = await hass.services.async_call(
+            DOMAIN,
+            "preview",
+            {"elements": [{"type": "emoji", "value": "🤗", "x": 0, "y": 0}]},
+            blocking=True,
+            return_response=True,
+        )
+    transfer.assert_not_called()
+    assert response["image"].startswith("data:image/png;base64,")
+    assert hass.states.get(PREVIEW).state != "unknown"
+    assert hass.states.get(SENSOR).state == "ready"
+    client = await hass_client()
+    result = await client.get(f"/api/image_proxy/{PREVIEW}")
+    assert result.status == 200
+    assert (await result.read()).startswith(b"\x89PNG")
+
+
+async def test_preview_errors_are_validation_errors(
+    hass: HomeAssistant, setup_dock
+) -> None:
+    """A broken element in the preview is the caller's mistake."""
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "preview",
+            {"elements": [{"type": "emoji", "value": "abc"}]},
+            blocking=True,
+        )
+    assert err.value.translation_key == "invalid_elements"
+
+
+async def test_full_send_with_text(hass: HomeAssistant, setup_dock) -> None:
+    """Elements reach the dock: a red bar changes the white packets."""
+    from functools import partial
+
+    from custom_components.vidabay.transfer import async_send_image
+
+    from .test_transfer import FakeClient
+
+    client = FakeClient()
+    with (
+        patch(
+            "custom_components.vidabay.device.establish_connection",
+            AsyncMock(return_value=client),
+        ),
+        patch(
+            "custom_components.vidabay.device.async_send_image",
+            partial(async_send_image, packet_delay=0),
+        ),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "send_image",
+            {
+                "elements": [
+                    {
+                        "type": "rectangle",
+                        "x_start": 0,
+                        "y_start": 0,
+                        "x_end": 399,
+                        "y_end": 9,
+                        "fill": "red",
+                        "outline": "red",
+                    }
+                ]
+            },
+            blocking=True,
+        )
+    data = b"".join(p[4:-1] for p in client.written[1:])
+    assert set(data) == {0x55, 0xFF}  # white and red rows
+    assert hass.states.get(PREVIEW).state != "unknown"
+
+
+async def test_overlay_restored(hass: HomeAssistant, setup_dock) -> None:
+    """The text fields keep their value over a reload."""
+    await _set_text(hass, TEXT, "Hallo")
+    await hass.config_entries.async_reload(setup_dock.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(TEXT).state == "Hallo"
+    assert setup_dock.runtime_data.overlay["text"] == "Hallo"
+
+
+async def test_preview_while_sending(hass: HomeAssistant, setup_dock) -> None:
+    """The preview keeps showing what is being sent."""
+    setup_dock.runtime_data.status = "sending"
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "preview",
+            {"elements": [{"type": "emoji", "value": "🤗"}]},
+            blocking=True,
+        )
+    assert err.value.translation_key == "busy"
+
+
+async def test_preview_failure_is_not_a_validation_error(
+    hass: HomeAssistant, setup_dock
+) -> None:
+    """Real failures in the preview stay errors."""
+    with (
+        patch(
+            "custom_components.vidabay.device.async_compose",
+            AsyncMock(side_effect=RuntimeError("boom")),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "preview",
+            {"elements": [{"type": "emoji", "value": "🤗"}]},
+            blocking=True,
+        )
