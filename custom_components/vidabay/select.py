@@ -1,14 +1,17 @@
-"""Select the source the button takes its random image from."""
+"""Selects of a dock: image source of the button, kind of dithering."""
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from homeassistant.components.select import SelectEntity
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from . import VidaBayConfigEntry
+from . import VidaBayConfigEntry, protocol as sp
+from .const import DITHERING
 from .entity import VidaBayEntity
 
 PARALLEL_UPDATES = 0
@@ -19,8 +22,9 @@ async def async_setup_entry(
     entry: VidaBayConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the source select."""
-    async_add_entities([SourceSelect(entry.runtime_data, "source")])
+    """Add the source and dithering selects."""
+    dock = entry.runtime_data
+    async_add_entities([SourceSelect(dock, "source"), DitheringSelect(dock, DITHERING)])
 
 
 class SourceSelect(VidaBayEntity, SelectEntity, RestoreEntity):
@@ -50,3 +54,27 @@ class SourceSelect(VidaBayEntity, SelectEntity, RestoreEntity):
     async def async_select_option(self, option: str) -> None:
         """Choose a source."""
         self.dock.async_select_source(option)
+
+
+class DitheringSelect(VidaBayEntity, SelectEntity, RestoreEntity):
+    """How a photo is put onto the few screen colours."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_options: ClassVar[list[str]] = list(sp.DITHER_MODES)
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last choice."""
+        await super().async_added_to_hass()
+        if (state := await self.async_get_last_state()) is not None and (
+            state.state in self.options
+        ):
+            self.dock.async_set_tuning(DITHERING, state.state)
+
+    @property
+    def current_option(self) -> str:
+        """The chosen kind."""
+        return self.dock.tuning.dithering
+
+    async def async_select_option(self, option: str) -> None:
+        """Choose a kind."""
+        self.dock.async_set_tuning(DITHERING, option)

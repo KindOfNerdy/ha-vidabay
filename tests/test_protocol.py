@@ -1,6 +1,7 @@
 """Tests of the dock protocol (no Bluetooth)."""
 
 import hashlib
+from itertools import pairwise
 
 from PIL import Image
 import pytest
@@ -178,8 +179,6 @@ def test_end_of_refresh_like_the_app():
 
 
 def test_prepare_image_saturation_brings_colour():
-    from PIL import Image
-
     img = Image.new("RGB", (40, 40), (170, 120, 110))  # muted skin tone
     target = sp.Target(40, 40, 4, 1, 0, 0)
 
@@ -187,6 +186,72 @@ def test_prepare_image_saturation_brings_colour():
         raw = im.tobytes()
         return raw.count(2) + raw.count(3)  # yellow, red
 
-    assert coloured(sp.prepare_image(img, target, saturation=2.5)) > coloured(
-        sp.prepare_image(img, target)
+    assert coloured(sp.prepare_image(img, target)) > coloured(
+        sp.prepare_image(img, target, sp.Tuning(saturation=100))
     )
+
+
+def test_soft_dither_passes_on_part_of_the_error():
+    """Mid grey, worked out by hand with the app's weights.
+
+    x=0: 128 -> white, error -127; 7/16 of it to the right -> 72.44 -> black,
+    error +72.44; 3.5/16 of that to the right -> 143.85 -> white.
+    """
+    img = Image.new("RGB", (3, 1), (128, 128, 128))
+    target = sp.Target(3, 1, 4, 1)
+    assert list(sp.dither(img, target).tobytes()) == [1, 0, 1]
+
+
+def test_soft_dither_is_calmer_than_fine():
+    """Fewer colour changes between neighbours than Floyd-Steinberg."""
+    img = Image.linear_gradient("L").resize((120, 120)).convert("RGB")
+    target = sp.Target(120, 120, 4, 1)
+
+    def changes(screen):
+        raw = screen.tobytes()
+        return sum(a != b for a, b in pairwise(raw))
+
+    soft = sp.dither(img, target, sp.DITHER_SOFT)
+    fine = sp.dither(img, target, sp.DITHER_FINE)
+    assert changes(soft) < changes(fine)
+
+
+def test_dither_none_is_nearest_and_palette_colours_stay():
+    target = sp.Target(4, 4, 4, 1)
+    grey = Image.new("RGB", (4, 4), (100, 100, 100))
+    assert set(sp.dither(grey, target, sp.DITHER_NONE).tobytes()) == {0}
+    for index, rgb in enumerate(sp.PALETTE_4):
+        solid = Image.new("RGB", (4, 4), rgb)
+        assert set(sp.dither(solid, target).tobytes()) == {index}
+
+
+def test_soft_dither_six_colours_skips_unused_index():
+    target = sp.Target(4, 4, sp.SIX_COLOR_MODEL, 1)
+    blue = Image.new("RGB", (4, 4), (0, 0, 255))
+    assert set(sp.dither(blue, target).tobytes()) == {5}
+    black = Image.new("RGB", (4, 4), (0, 0, 0))
+    assert set(sp.dither(black, target).tobytes()) == {0}
+
+
+def test_brightness_lifts_and_lowers_mid_tones():
+    grey = Image.new("RGB", (1, 1), (128, 128, 128))
+    assert (
+        sp.enhance(grey, sp.Tuning(brightness=30, saturation=100)).getpixel((0, 0))[0]
+        > 128
+    )
+    assert (
+        sp.enhance(grey, sp.Tuning(brightness=-30, saturation=100)).getpixel((0, 0))[0]
+        < 128
+    )
+    white = Image.new("RGB", (1, 1), (255, 255, 255))
+    assert sp.enhance(white, sp.Tuning(brightness=50)).getpixel((0, 0)) == (
+        255,
+        255,
+        255,
+    )
+
+
+def test_neutral_tuning_changes_nothing():
+    img = Image.linear_gradient("L").convert("RGB")
+    neutral = sp.Tuning(brightness=0, contrast=100, saturation=100, sharpness=100)
+    assert sp.enhance(img, neutral) is img

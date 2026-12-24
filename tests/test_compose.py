@@ -18,9 +18,9 @@ BLACK, WHITE, YELLOW, RED = range(4)
 
 def gradient() -> Image.Image:
     """A photo stand-in that dithers into all colours."""
-    image = Image.new("RGB", (600, 400))
+    image = Image.new("RGB", (400, 400))
     image.putdata(
-        [(x % 256, y % 256, (x + y) % 256) for y in range(400) for x in range(600)]
+        [(x % 256, y % 256, (x + y) % 256) for y in range(400) for x in range(400)]
     )
     return image
 
@@ -34,9 +34,35 @@ async def test_no_elements_is_unchanged(hass: HomeAssistant) -> None:
     photo = gradient()
     screen = await async_compose(hass, photo, [], TARGET)
     assert screen.mode == "P"
-    assert sp.screen_bytes(screen, TARGET) == sp.image_bytes(
-        photo, TARGET, sp.DEFAULT_SATURATION
+    assert sp.screen_bytes(screen, TARGET) == sp.image_bytes(photo, TARGET)
+
+
+async def test_tuning_is_applied(hass: HomeAssistant) -> None:
+    """The picture settings reach the photo, the drawn elements stay solid."""
+    photo = gradient()
+    tuning = sp.Tuning(brightness=30, dithering=sp.DITHER_NONE)
+    screen = await async_compose(
+        hass,
+        photo,
+        [
+            {
+                "type": "rectangle",
+                "x_start": 0,
+                "y_start": 0,
+                "x_end": 99,
+                "y_end": 99,
+                "fill": "black",
+            }
+        ],
+        TARGET,
+        tuning=tuning,
     )
+    expected = sp.prepare_image(photo, TARGET, tuning)
+    assert (
+        screen.crop((200, 200, 400, 400)).tobytes()
+        == expected.crop((200, 200, 400, 400)).tobytes()
+    )
+    assert indices(screen, (0, 0, 99, 99)) == {0}
 
 
 async def test_drawn_elements_are_solid(hass: HomeAssistant) -> None:

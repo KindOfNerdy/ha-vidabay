@@ -15,6 +15,7 @@ from .services import async_setup_services
 PLATFORMS = [
     Platform.BUTTON,
     Platform.IMAGE,
+    Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.TEXT,

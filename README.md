@@ -52,6 +52,8 @@ This integration is not in the default HACS catalog yet.
 | **Text** (text) | Greeting the button writes at the bottom of its next image. Emptied once the Snap shows it. |
 | **Emojis** (text) | Up to 8 emoji the button puts at the top right of its next image. Emptied once the Snap shows it. |
 | **Preview** (image) | The last image prepared for the Snap, in its four colours: what was sent, or what `vidabay.preview` made. |
+| **Brightness**, **Contrast**, **Saturation**, **Sharpness** (number, settings) | Picture settings for every photo this dock sends, see [Picture settings](#picture-settings). |
+| **Dithering** (select, settings) | How the photo is put onto the four colours: `Soft`, `Fine` or `Off`. |
 
 A transfer takes about 30 seconds. Pressing the button again meanwhile is refused.
 
@@ -126,9 +128,21 @@ actions:
       entity_id: button.vidabay_dock_send_image
 ```
 
+### Picture settings
+
+The Snap shows only black, white, yellow and red, so every photo is dithered: mixed colours become a pattern of dots. The settings on the dock's device page change how that looks. They apply to the photo, emoji and stickers, not to text, icons and shapes. When you change one, the **Preview** shows the last image again with the new values after half a second, so you can tune without sending.
+
+| Setting | Range | Default | What it does |
+|---|---|---|---|
+| Brightness | -50 to 50 % | 0 % | Lifts or lowers the mid tones; white and black stay. |
+| Contrast | 50 to 200 % | 100 % | More contrast gives larger plain areas. |
+| Saturation | 0 to 400 % | 250 % | Boosts colours, so skin tones reach yellow and red instead of grey dots. |
+| Sharpness | 0 to 300 % | 100 % | Sharpens edges before dithering. |
+| Dithering | Soft, Fine, Off | Soft | `Soft` works like the VidaBay app: calm areas, a bit darker. `Fine` (Floyd-Steinberg) keeps more detail but looks grainy. `Off` takes the nearest colour, like a poster. |
+
 ## How it works
 
-The dock is a Bluetooth-to-NFC bridge. Home Assistant connects to it, proves it is allowed to (a check value derived from the dock's own Bluetooth address), and the dock reports its screen size and colours. The integration crops the photo to the screen, adds emoji and stickers, boosts the colours and dithers it onto the Snap's four colours. Text, icons and shapes come on top in the screen's pure colours. Then it sends the image in small packets; the dock writes it to the Snap over NFC and reports the progress.
+The dock is a Bluetooth-to-NFC bridge. Home Assistant connects to it, proves it is allowed to (a check value derived from the dock's own Bluetooth address), and the dock reports its screen size and colours. The integration crops the photo to the screen, adds emoji and stickers, applies the picture settings and dithers it onto the Snap's four colours. Text, icons and shapes come on top in the screen's pure colours. Then it sends the image in small packets; the dock writes it to the Snap over NFC and reports the progress.
 
 ## Troubleshooting
 
@@ -147,6 +161,8 @@ uv run --script tools/dock.py scan                  # find docks, print their ad
 uv run --script tools/dock.py send <ADDRESS> --mac <MAC> --image photo.jpg
 uv run --script tools/dock.py send <ADDRESS> --mac <MAC> --image photo.jpg --dry-run
 ```
+
+`send` takes the picture settings as options too, e.g. `--brightness 20 --dithering fine` (see `--help`).
 
 ## Support
 

@@ -71,8 +71,14 @@ async def async_compose(
     elements: list[dict[str, Any]],
     target: sp.Target,
     stickers: Stickers | None = None,
+    *,
+    tuning: sp.Tuning = sp.DEFAULT_TUNING,
 ) -> Image.Image:
     """Return the finished screen image (mode "P", palette of the target).
+
+    ``image`` must already be fitted to the target (``protocol.fit_image``).
+
+    ``tuning`` applies to the photo and stickers, not to drawn elements.
 
     Loaded stickers are kept in ``stickers`` (if given), so a second run for
     another screen does not load them again. Raises ElementError, or
@@ -93,7 +99,7 @@ async def async_compose(
         )
         layer = await _async_draw(pictures, size)
         base = await hass.async_add_executor_job(_over, base, layer)
-    screen = await hass.async_add_executor_job(_dither, base, target)
+    screen = await hass.async_add_executor_job(_dither, base, target, tuning)
     if drawn:
         layer = await _async_draw(drawn, size)
         screen = await hass.async_add_executor_job(_stamp, screen, layer, target)
@@ -172,9 +178,12 @@ async def _async_load_stickers(
 
 
 def _base(image: Image.Image | None, target: sp.Target) -> Image.Image:
+    size = (target.width, target.height)
     if image is None:
-        return Image.new("RGB", (target.width, target.height), (255, 255, 255))
-    return sp.fit_image(image, target)
+        return Image.new("RGB", size, (255, 255, 255))
+    if image.size != size:
+        raise ValueError(f"photo is {image.size}, not fitted to {size}")
+    return image.convert("RGB")
 
 
 def _as_images(
@@ -260,8 +269,8 @@ def _over(base: Image.Image, layer: Image.Image) -> Image.Image:
     )
 
 
-def _dither(base: Image.Image, target: sp.Target) -> Image.Image:
-    return sp.dither(sp.enhance(base, sp.DEFAULT_SATURATION), target)
+def _dither(base: Image.Image, target: sp.Target, tuning: sp.Tuning) -> Image.Image:
+    return sp.dither(sp.enhance(base, tuning), target, tuning.dithering)
 
 
 def _stamp(screen: Image.Image, layer: Image.Image, target: sp.Target) -> Image.Image:

@@ -34,6 +34,7 @@ async def async_get_config_entry_diagnostics(
         "last_duration": dock.last_duration,
         "source_count": len(dock.sources),
         "source_selected": dock.selected is not None,
+        "tuning": asdict(dock.tuning),
         "address": REDACTED,
     }
 

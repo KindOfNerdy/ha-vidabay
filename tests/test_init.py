@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.components.media_player import BrowseMedia, MediaClass
+from homeassistant.components.number import (
+    ATTR_VALUE,
+    DOMAIN as NUMBER_DOMAIN,
+    SERVICE_SET_VALUE,
+)
 from homeassistant.components.select import (
     ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
@@ -16,12 +22,14 @@ from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
 from PIL import Image
 import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.vidabay import protocol as sp
+from custom_components.vidabay.compose import ElementError, async_compose
 from custom_components.vidabay.const import DOMAIN
 from custom_components.vidabay.device import SendError, image_name
 from custom_components.vidabay.diagnostics import async_get_config_entry_diagnostics
@@ -252,6 +260,7 @@ async def test_diagnostics_hide_mac(hass: HomeAssistant, setup_dock) -> None:
     assert ADDRESS not in text
     assert ADDRESS.replace(":", " ") not in text
     assert data["advertisement"]["width"] == 400
+    assert data["tuning"]["dithering"] == sp.DITHER_SOFT
 
 
 async def test_unload(hass: HomeAssistant, setup_dock) -> None:
@@ -647,3 +656,172 @@ async def test_preview_failure_is_not_a_validation_error(
             {"elements": [{"type": "emoji", "value": "🤗"}]},
             blocking=True,
         )
+
+
+BRIGHTNESS = "number.vidabay_dock_brightness"
+DITHERING = "select.vidabay_dock_dithering"
+
+
+async def _set_number(hass: HomeAssistant, entity_id: str, value: float) -> None:
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        SERVICE_SET_VALUE,
+        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+        blocking=True,
+    )
+
+
+async def test_tuning_entities(hass: HomeAssistant, setup_dock) -> None:
+    """Sliders and the dithering select start with the defaults and change them."""
+    dock = setup_dock.runtime_data
+    for key in ("brightness", "contrast", "saturation", "sharpness"):
+        state = hass.states.get(f"number.vidabay_dock_{key}")
+        assert float(state.state) == getattr(sp.DEFAULT_TUNING, key)
+        assert state.attributes["unit_of_measurement"] == "%"
+    assert hass.states.get(DITHERING).state == sp.DITHER_SOFT
+    await _set_number(hass, BRIGHTNESS, 20)
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: DITHERING, ATTR_OPTION: sp.DITHER_FINE},
+        blocking=True,
+    )
+    assert dock.tuning == sp.Tuning(brightness=20, dithering=sp.DITHER_FINE)
+    assert hass.states.get(BRIGHTNESS).state == "20.0"
+    assert hass.states.get(DITHERING).state == sp.DITHER_FINE
+
+
+async def test_tuning_restored(hass: HomeAssistant, setup_dock) -> None:
+    """The settings keep their value over a reload."""
+    await _set_number(hass, BRIGHTNESS, -15)
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: DITHERING, ATTR_OPTION: sp.DITHER_NONE},
+        blocking=True,
+    )
+    await hass.config_entries.async_reload(setup_dock.entry_id)
+    await hass.async_block_till_done()
+    tuning = setup_dock.runtime_data.tuning
+    assert (tuning.brightness, tuning.dithering) == (-15, sp.DITHER_NONE)
+
+
+async def test_tuning_is_used_and_redoes_preview(
+    hass: HomeAssistant, setup_dock
+) -> None:
+    """The preview uses the settings and is redone shortly after a change."""
+    dock = setup_dock.runtime_data
+    elements = [{"type": "emoji", "value": "🤗", "x": 0, "y": 0}]
+    await _set_number(hass, BRIGHTNESS, 10)
+    with patch(
+        "custom_components.vidabay.device.async_compose", wraps=async_compose
+    ) as compose:
+        await hass.services.async_call(
+            DOMAIN, "preview", {"elements": elements}, blocking=True
+        )
+        assert compose.call_args.kwargs["tuning"].brightness == 10
+        first = dock.picture_updated
+        await _set_number(hass, BRIGHTNESS, 30)
+        await _set_number(hass, BRIGHTNESS, 40)
+        assert compose.call_count == 1  # waits for the last change
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+    assert compose.call_count == 2
+    assert compose.call_args.kwargs["tuning"].brightness == 40
+    assert compose.call_args.args[2] == elements
+    assert dock.picture_updated != first
+
+
+async def test_preview_not_redone_while_sending(
+    hass: HomeAssistant, setup_dock
+) -> None:
+    """While sending, the preview keeps showing what is being sent."""
+    dock = setup_dock.runtime_data
+    await hass.services.async_call(
+        DOMAIN,
+        "preview",
+        {"elements": [{"type": "emoji", "value": "🤗"}]},
+        blocking=True,
+    )
+    dock.status = "sending"
+    with patch("custom_components.vidabay.device.async_compose") as compose:
+        await _set_number(hass, BRIGHTNESS, 30)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+    compose.assert_not_called()
+
+
+async def test_failed_redo_is_logged(
+    hass: HomeAssistant, setup_dock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A redo that fails only logs; the old preview stays."""
+    dock = setup_dock.runtime_data
+    await hass.services.async_call(
+        DOMAIN,
+        "preview",
+        {"elements": [{"type": "emoji", "value": "🤗"}]},
+        blocking=True,
+    )
+    picture = dock.picture
+    with patch(
+        "custom_components.vidabay.device.async_compose",
+        AsyncMock(side_effect=ElementError("invalid_elements")),
+    ):
+        await _set_number(hass, BRIGHTNESS, 30)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+    assert dock.picture == picture
+    assert "not redone" in caplog.text
+
+
+async def test_redo_waits_for_the_send(hass: HomeAssistant, setup_dock) -> None:
+    """A setting changed while sending shows in the preview after the send."""
+    dock = setup_dock.runtime_data
+    await hass.services.async_call(
+        DOMAIN,
+        "preview",
+        {"elements": [{"type": "emoji", "value": "🤗"}]},
+        blocking=True,
+    )
+    dock.status = "sending"
+    with patch(
+        "custom_components.vidabay.device.async_compose", wraps=async_compose
+    ) as compose:
+        await _set_number(hass, BRIGHTNESS, 30)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+        compose.assert_not_called()
+        dock._finish_error(SendError("cancelled"))
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+        await hass.async_block_till_done()
+    assert compose.call_count == 1
+    assert compose.call_args.kwargs["tuning"].brightness == 30
+
+
+async def test_late_redo_does_not_hide_newer_image(
+    hass: HomeAssistant, setup_dock
+) -> None:
+    """A slow redo that ends after a newer preview leaves the newer one shown."""
+    dock = setup_dock.runtime_data
+    old = [{"type": "emoji", "value": "🤗"}]
+    new = [{"type": "emoji", "value": "❤️"}]
+    await hass.services.async_call(DOMAIN, "preview", {"elements": old}, blocking=True)
+    release = asyncio.Event()
+
+    async def slow_first(*args, **kwargs):
+        if args[2] == old:
+            await release.wait()
+        return await async_compose(*args, **kwargs)
+
+    with patch("custom_components.vidabay.device.async_compose", slow_first):
+        await _set_number(hass, BRIGHTNESS, 30)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await asyncio.sleep(0)
+        await hass.services.async_call(
+            DOMAIN, "preview", {"elements": new}, blocking=True
+        )
+        newer = dock.picture
+        release.set()
+        await hass.async_block_till_done()
+    assert dock.picture == newer
+    assert dock._last_input[1] == new

@@ -26,10 +26,12 @@ RANDOM_MAX_IMAGES: Final = 2000
 
 MAX_IMAGE_BYTES: Final = 50 * 1024 * 1024
 SEND_TIMEOUT: Final = 180  # seconds for one whole transfer
+PREVIEW_DELAY: Final = 0.5  # seconds after the last setting change
 
 # Text entities for the button and what it draws when they are filled.
 OVERLAY_TEXT: Final = "text"
 OVERLAY_EMOJIS: Final = "emojis"
+DITHERING: Final = "dithering"  # select key, field of protocol.Tuning
 BUTTON_EMOJI_ELEMENT: Final = {
     "type": "emoji",
     "x": "96%",

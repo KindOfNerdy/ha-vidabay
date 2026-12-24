@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import fields
 from datetime import datetime
 import logging
 from pathlib import Path
@@ -178,16 +179,16 @@ def make_testimage(path: Path, size: int = 400) -> None:
 def build_data(source: Image.Image, info: sp.DeviceInfo, args) -> bytes:
     """Prepare the image, save a preview and pack it."""
     target = sp.target_from_device_info(info, args.rotate, args.mirror)
-    prepared = sp.prepare_image(source, target, args.saturation, args.contrast)
+    tuning = sp.Tuning(**{f.name: getattr(args, f.name) for f in fields(sp.Tuning)})
+    prepared = sp.prepare_image(source, target, tuning)
     LOG_DIR.mkdir(exist_ok=True)
     preview = LOG_DIR / f"preview-{datetime.now():%Y%m%d-%H%M%S}.png"
     prepared.convert("RGB").save(preview)
     data = sp.pack(sp.orient(prepared, target), target)
     log.info(
-        "Target %s, saturation %s, contrast %s -> %s bytes, preview: %s",
+        "Target %s, %s -> %s bytes, preview: %s",
         target,
-        args.saturation,
-        args.contrast,
+        tuning,
         len(data),
         preview,
     )
@@ -283,23 +284,33 @@ def main() -> int:
     p.add_argument("--delay-ms", type=int, default=30)
     p.add_argument("--timeout-result", type=float, default=90)
     p.add_argument("--dry-run", action="store_true")
+    for name, help_text in (
+        ("brightness", "percent, -50..50 (0 = off)"),
+        ("contrast", "percent (100 = off)"),
+        ("saturation", "percent, colour boost (100 = off)"),
+        ("sharpness", "percent (100 = off)"),
+    ):
+        default = getattr(sp.DEFAULT_TUNING, name)
+        p.add_argument(
+            f"--{name}",
+            type=float,
+            default=default,
+            help=f"{help_text}, default {default:g}",
+        )
     p.add_argument(
-        "--saturation",
-        type=float,
-        default=sp.DEFAULT_SATURATION,
-        help=f"colour boost before dithering (default {sp.DEFAULT_SATURATION}, 1.0 = off)",
-    )
-    p.add_argument(
-        "--contrast",
-        type=float,
-        default=1.0,
-        help="contrast before dithering (1.0 = off)",
+        "--dithering",
+        choices=sp.DITHER_MODES,
+        default=sp.DEFAULT_TUNING.dithering,
     )
     p.add_argument("--size", type=int, default=400, help="dry run only: edge length")
     p.add_argument(
         "--color-model", type=int, default=4, help="dry run only: colour model"
     )
     args = parser.parse_args()
+    if args.cmd == "send":
+        for name in ("contrast", "saturation", "sharpness"):
+            if 0 < getattr(args, name) < 10:
+                parser.error(f"--{name} is in percent now, e.g. 100 = off")
 
     if args.cmd == "testimage":
         make_testimage(args.out)

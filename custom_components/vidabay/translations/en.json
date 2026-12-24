@@ -30,6 +30,14 @@
     "select": {
       "source": {
         "name": "Source"
+      },
+      "dithering": {
+        "name": "Dithering",
+        "state": {
+          "soft": "Soft (like the app)",
+          "fine": "Fine (Floyd-Steinberg)",
+          "none": "Off (flat colours)"
+        }
       }
     },
     "sensor": {
@@ -73,6 +81,20 @@
       },
       "emojis": {
         "name": "Emojis"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Brightness"
+      },
+      "contrast": {
+        "name": "Contrast"
+      },
+      "saturation": {
+        "name": "Saturation"
+      },
+      "sharpness": {
+        "name": "Sharpness"
       }
     }
   },

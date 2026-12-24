@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any
@@ -17,6 +18,7 @@ from homeassistant.components import bluetooth
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
@@ -30,6 +32,7 @@ from .const import (
     DOMAIN,
     OVERLAY_EMOJIS,
     OVERLAY_TEXT,
+    PREVIEW_DELAY,
     SEND_TIMEOUT,
     SOURCE_REFRESH_INTERVAL,
     STATUS_ERROR,
@@ -56,6 +59,11 @@ INPUT_ERRORS = frozenset(
         "unsupported_image",
     }
 )
+
+# Fitted photo, elements, loaded stickers and screen of the last prepared image.
+type PreviewInput = tuple[
+    Image.Image | None, list[dict[str, Any]], Stickers, sp.DeviceInfo
+]
 
 # Screen assumed until the dock reports its own data (what the dock sends).
 FALLBACK_INFO = sp.DeviceInfo("", 400, 400, 4, 0x10, sp.CHUNK_SIZE, 0)
@@ -114,10 +122,23 @@ class VidaBayDock:
 
         # What the button puts on its random image, by text entity key.
         self.overlay: dict[str, str] = {}
+        # Picture settings for every image sent from this dock.
+        self.tuning = sp.DEFAULT_TUNING
         # Last image prepared for the Snap (preview or sent), as PNG.
         self.picture: bytes | None = None
         self.picture_updated: datetime | None = None
         self._listeners: list[CALLBACK_TYPE] = []
+        # What the preview was made from, to redo it when a setting changes.
+        self._last_input: PreviewInput | None = None
+        self._prepared = 0  # counts prepares; only the newest shows its image
+        self._redo_waiting = False  # a setting changed while sending
+        self._redo_preview = Debouncer(
+            hass,
+            _LOGGER,
+            cooldown=PREVIEW_DELAY,
+            immediate=False,
+            function=self._async_redo_preview,
+        )
 
     # --- listeners ---------------------------------------------------------
 
@@ -156,6 +177,7 @@ class VidaBayDock:
             )
         )
         entry.async_on_unload(async_at_started(self.hass, self._async_started))
+        entry.async_on_unload(self._redo_preview.async_shutdown)
         entry.async_on_unload(
             async_track_time_interval(
                 self.hass, self._async_refresh_interval, SOURCE_REFRESH_INTERVAL
@@ -207,6 +229,14 @@ class VidaBayDock:
         """Set the button's text ("text") or emoji ("emojis")."""
         self.overlay[key] = value
         self._notify()
+
+    @callback
+    def async_set_tuning(self, key: str, value: float | str) -> None:
+        """Change one picture setting and redo the preview shortly after."""
+        self.tuning = replace(self.tuning, **{key: value})
+        self._notify()
+        if self._last_input is not None:
+            self._redo_preview.async_schedule_call()
 
     def button_elements(self) -> list[dict[str, Any]]:
         """Elements for the button: emoji top right, text at the bottom."""
@@ -325,6 +355,7 @@ class VidaBayDock:
         if media_id:
             self._last_media_id = media_id
         self._notify()
+        self._redo_if_waiting()
         return True
 
     @callback
@@ -333,6 +364,14 @@ class VidaBayDock:
         self.last_error = err.reason
         self.last_error_detail = err.detail or None
         self._notify()
+        self._redo_if_waiting()
+
+    @callback
+    def _redo_if_waiting(self) -> None:
+        """After a send, show the settings changed meanwhile."""
+        if self._redo_waiting:
+            self._redo_waiting = False
+            self._redo_preview.async_schedule_call()
 
     async def _async_load(self, media_id: str | None) -> Image.Image | None:
         if media_id is None:
@@ -350,18 +389,40 @@ class VidaBayDock:
         stickers: Stickers | None = None,
     ) -> tuple[bytes, bytes]:
         """Compose for the screen in info and show it; return (packed data, PNG)."""
+        self._prepared += 1
+        run = self._prepared
         target = sp.target_from_device_info(info)
+        stickers = {} if stickers is None else stickers
+        if image is not None:  # small enough to keep for the redo
+            image = await self.hass.async_add_executor_job(sp.fit_image, image, target)
         try:
-            screen = await async_compose(self.hass, image, elements, target, stickers)
+            screen = await async_compose(
+                self.hass, image, elements, target, stickers, tuning=self.tuning
+            )
         except (ElementError, ImageError) as err:
             raise SendError(err.reason, err.detail) from err
         data, png = await self.hass.async_add_executor_job(
             lambda: (sp.screen_bytes(screen, target), to_png(screen))
         )
-        self.picture = png
-        self.picture_updated = dt_util.utcnow()
-        self._notify()
+        if run == self._prepared:  # else a newer image is on its way
+            self._last_input = (image, elements, stickers, info)
+            self.picture = png
+            self.picture_updated = dt_util.utcnow()
+            self._notify()
         return data, png
+
+    async def _async_redo_preview(self) -> None:
+        """Show the last image again with the current settings."""
+        if self._last_input is None:
+            return
+        if self.status == STATUS_SENDING:
+            self._redo_waiting = True  # the send used the old values
+            return
+        image, elements, stickers, info = self._last_input
+        try:
+            await self._async_prepare(image, elements, info, stickers)
+        except SendError as err:
+            _LOGGER.debug("Preview of %s not redone: %s", self.name, err.reason)
 
     async def _async_transfer(
         self, image: Image.Image | None, elements: list[dict[str, Any]]

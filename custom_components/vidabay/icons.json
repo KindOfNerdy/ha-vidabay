@@ -8,6 +8,9 @@
     "select": {
       "source": {
         "default": "mdi:image-multiple"
+      },
+      "dithering": {
+        "default": "mdi:checkerboard"
       }
     },
     "sensor": {
@@ -30,6 +33,20 @@
       },
       "emojis": {
         "default": "mdi:emoticon-happy-outline"
+      }
+    },
+    "number": {
+      "brightness": {
+        "default": "mdi:brightness-6"
+      },
+      "contrast": {
+        "default": "mdi:contrast-box"
+      },
+      "saturation": {
+        "default": "mdi:palette"
+      },
+      "sharpness": {
+        "default": "mdi:image-filter-center-focus"
       }
     }
   },

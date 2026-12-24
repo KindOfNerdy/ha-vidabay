@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import math
 
 from PIL import Image, ImageEnhance, ImageOps
 
@@ -36,10 +37,23 @@ PACKET_OVERHEAD = 5  # 0x86, 0x00, index hi, index lo, ..., checksum
 
 # Palette indices: 0 black, 1 white, 2 yellow, 3 red (+5 blue, 6 green).
 PALETTE_4 = [(0, 0, 0), (255, 255, 255), (255, 255, 0), (255, 0, 0)]
-PALETTE_6 = [*PALETTE_4, (0, 0, 0), (0, 0, 255), (0, 255, 0)]  # index 4 unused
+UNUSED_INDEX = 4  # the six-colour model skips it
+PALETTE_6 = [*PALETTE_4, (0, 0, 0), (0, 0, 255), (0, 255, 0)]
 SIX_COLOR_MODEL = 6
 
-DEFAULT_SATURATION = 2.5  # colour boost before dithering onto 4 colours
+# Ways to put a photo onto the few screen colours.
+DITHER_SOFT = "soft"  # like the app: part of the error, calm areas
+DITHER_FINE = "fine"  # Floyd-Steinberg: all of the error, fine grain
+DITHER_NONE = "none"  # nearest colour, flat areas
+DITHER_MODES = (DITHER_SOFT, DITHER_FINE, DITHER_NONE)
+
+# Soft error diffusion as (right, below left, below, below right): inside
+# the image only 8.5/16 of a pixel's error moves on, which gives calmer
+# areas than Floyd-Steinberg, close to the look of the VidaBay app. The
+# first and last column pass on all of it.
+_SOFT = (3.5 / 16, 1.5 / 16, 2.5 / 16, 1.0 / 16)
+_FIRST_COLUMN = (7 / 16, 0.0, 7 / 16, 2 / 16)
+_LAST_COLUMN = (0.0, 7 / 16, 9 / 16, 0.0)
 
 RESULT_TEXT = {
     0: "success",
@@ -150,31 +164,101 @@ def fit_image(img: Image.Image, target: Target) -> Image.Image:
     return ImageOps.fit(img, (target.width, target.height), Image.Resampling.LANCZOS)
 
 
-def enhance(
-    img: Image.Image, saturation: float = 1.0, contrast: float = 1.0
-) -> Image.Image:
-    """Boost colours before dithering; 1.0 = off."""
-    if saturation != 1.0:
-        img = ImageEnhance.Color(img).enhance(saturation)
-    if contrast != 1.0:
-        img = ImageEnhance.Contrast(img).enhance(contrast)
+@dataclass(frozen=True)
+class Tuning:
+    """Picture settings before dithering, in percent like the entities show them."""
+
+    brightness: float = 0  # -50..50; lifts or lowers the mid tones (gamma)
+    contrast: float = 100
+    saturation: float = 250  # colour boost, so skin tones reach red/yellow
+    sharpness: float = 100
+    dithering: str = DITHER_SOFT
+
+
+DEFAULT_TUNING = Tuning()
+
+
+def enhance(img: Image.Image, tuning: Tuning = DEFAULT_TUNING) -> Image.Image:
+    """Apply the picture settings (RGB); 0 or 100 % = off."""
+    if tuning.brightness:
+        gamma = 2 ** (-tuning.brightness / 100)
+        lut = [round(255 * (i / 255) ** gamma) for i in range(256)]
+        img = img.point(lut * 3)
+    for factor, enhancer in (
+        (tuning.contrast, ImageEnhance.Contrast),
+        (tuning.saturation, ImageEnhance.Color),
+        (tuning.sharpness, ImageEnhance.Sharpness),
+    ):
+        if factor != 100:
+            img = enhancer(img).enhance(factor / 100)
     return img
+
+
+def screen_colors(target: Target) -> list[tuple[int, int, int]]:
+    """Palette of the target screen, by index."""
+    return PALETTE_6 if target.color_model == SIX_COLOR_MODEL else PALETTE_4
 
 
 def palette_image(target: Target) -> Image.Image:
     """Palette of the target screen, as Pillow's quantize() wants it."""
-    colors = PALETTE_6 if target.color_model == SIX_COLOR_MODEL else PALETTE_4
+    colors = screen_colors(target)
     pal_img = Image.new("P", (1, 1))
     flat = [c for rgb in colors for c in rgb]
     pal_img.putpalette(flat + flat[:3] * (256 - len(colors)))
     return pal_img
 
 
-def dither(img: Image.Image, target: Target) -> Image.Image:
+def dither(img: Image.Image, target: Target, mode: str = DITHER_SOFT) -> Image.Image:
     """Dither an RGB image onto the e-ink palette (mode "P")."""
+    if mode == DITHER_SOFT:
+        return _soft_dither(img, target)
+    if mode == DITHER_NONE:
+        return nearest(img, target)
     return img.quantize(
         palette=palette_image(target), dither=Image.Dither.FLOYDSTEINBERG
     )
+
+
+def _soft_dither(img: Image.Image, target: Target) -> Image.Image:
+    """Soft error diffusion, nearest colour by RGB distance (blocking)."""
+    colors = screen_colors(target)
+    palette = [(i, *rgb) for i, rgb in enumerate(colors) if i != UNUSED_INDEX]
+    width, height = img.size
+    pixels = img.convert("RGB").tobytes()
+    out = bytearray(width * height)
+    size = width * 3 + 6  # one spare pixel on each side
+    here, below = [0.0] * size, [0.0] * size
+    last = width - 1
+    for y in range(height):
+        below[:] = [0.0] * size
+        for x in range(width):
+            p = (y * width + x) * 3
+            e = x * 3 + 3
+            r = pixels[p] + here[e]
+            g = pixels[p + 1] + here[e + 1]
+            b = pixels[p + 2] + here[e + 2]
+            best, dist = palette[0], math.inf
+            for color in palette:
+                d = (r - color[1]) ** 2 + (g - color[2]) ** 2 + (b - color[3]) ** 2
+                if d < dist:
+                    best, dist = color, d
+            out[p // 3] = best[0]
+            if x == 0:
+                right, below_left, below_here, below_right = _FIRST_COLUMN
+            elif x == last:
+                right, below_left, below_here, below_right = _LAST_COLUMN
+            else:
+                right, below_left, below_here, below_right = _SOFT
+            for err, c in ((r - best[1], 0), (g - best[2], 1), (b - best[3], 2)):
+                i = e + c
+                here[i + 3] += err * right
+                below[i - 3] += err * below_left
+                below[i] += err * below_here
+                below[i + 3] += err * below_right
+        here, below = below, here
+    screen = Image.frombytes("P", (width, height), bytes(out))
+    screen.putpalette(palette_image(target).getpalette())
+    return screen
 
 
 def nearest(img: Image.Image, target: Target) -> Image.Image:
@@ -183,13 +267,10 @@ def nearest(img: Image.Image, target: Target) -> Image.Image:
 
 
 def prepare_image(
-    img: Image.Image, target: Target, saturation: float = 1.0, contrast: float = 1.0
+    img: Image.Image, target: Target, tuning: Tuning = DEFAULT_TUNING
 ) -> Image.Image:
-    """Crop/scale to the target size and dither onto the e-ink palette (mode "P").
-
-    saturation/contrast > 1 boost colours before dithering, 1.0 = off.
-    """
-    return dither(enhance(fit_image(img, target), saturation, contrast), target)
+    """Crop/scale to the target size, tune and dither (mode "P")."""
+    return dither(enhance(fit_image(img, target), tuning), target, tuning.dithering)
 
 
 def orient(img: Image.Image, target: Target) -> Image.Image:
@@ -236,10 +317,10 @@ def pack(img: Image.Image, target: Target) -> bytes:
 
 
 def image_bytes(
-    img: Image.Image, target: Target, saturation: float = 1.0, contrast: float = 1.0
+    img: Image.Image, target: Target, tuning: Tuning = DEFAULT_TUNING
 ) -> bytes:
     """Prepare, orient and pack an image for the target screen."""
-    return screen_bytes(prepare_image(img, target, saturation, contrast), target)
+    return screen_bytes(prepare_image(img, target, tuning), target)
 
 
 def screen_bytes(prepared: Image.Image, target: Target) -> bytes:
