@@ -137,7 +137,7 @@ const STYLE = `
   .picker header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   .picker header button { padding: 6px; width: 44px; }
   .picker .actions { padding: 12px 12px 0; }
-  .grid { flex: 1; overflow-y: auto; display: grid; gap: 8px; padding: 12px; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); align-content: start; }
+  .grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-auto-rows: max-content; gap: 8px; padding: 12px; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); align-content: start; }
   .tile { flex-direction: column; padding: 4px; gap: 4px; font-size: 12px; min-width: 0; }
   .tile .thumb { width: 100%; aspect-ratio: 1; display: grid; place-items: center; border-radius: 8px; overflow: hidden; background: var(--secondary-background-color); --mdc-icon-size: 36px; }
   .tile img { width: 100%; height: 100%; object-fit: cover; }
@@ -897,11 +897,12 @@ class VidaBayCard extends HTMLElement {
   }
 
   _tile(child, kind) {
-    const thumb = el("div", { class: "thumb" }, icon(child.can_expand ? "folder" : "image"));
+    const symbol = () => icon(child.can_expand ? "folder" : "image");
+    const thumb = el("div", { class: "thumb" }, symbol());
     if (child.thumbnail) {
       this._thumbnail(child.thumbnail).then(
         (src) => {
-          const image = el("img", { loading: "lazy", alt: "", src, onerror: () => image.replaceWith(icon("image")) });
+          const image = el("img", { loading: "lazy", alt: "", src, onerror: () => image.replaceWith(symbol()) });
           thumb.replaceChildren(image);
         },
         () => undefined, // the icon stays
