@@ -170,12 +170,27 @@ class Tuning:
 
     brightness: float = 0  # -50..50; lifts or lowers the mid tones (gamma)
     contrast: float = 100
-    saturation: float = 250  # colour boost, so skin tones reach red/yellow
+    saturation: float = 136  # colour boost; the VidaBay app always uses this
     sharpness: float = 100
     dithering: str = DITHER_SOFT
 
 
 DEFAULT_TUNING = Tuning()
+
+
+# Luminance weights of the VidaBay app's colour boost.
+_LUMINANCE = (0.3086, 0.6094, 0.082)
+
+
+def _saturate(img: Image.Image, factor: float) -> Image.Image:
+    """Boost or lower the colours like the VidaBay app; 1 = unchanged."""
+    grey = [(1 - factor) * weight for weight in _LUMINANCE]
+    matrix: list[float] = []
+    for channel in range(3):
+        row = list(grey)
+        row[channel] += factor
+        matrix += [*row, 0]
+    return img.convert("RGB", tuple(matrix))
 
 
 def enhance(img: Image.Image, tuning: Tuning = DEFAULT_TUNING) -> Image.Image:
@@ -184,13 +199,12 @@ def enhance(img: Image.Image, tuning: Tuning = DEFAULT_TUNING) -> Image.Image:
         gamma = 2 ** (-tuning.brightness / 100)
         lut = [round(255 * (i / 255) ** gamma) for i in range(256)]
         img = img.point(lut * 3)
-    for factor, enhancer in (
-        (tuning.contrast, ImageEnhance.Contrast),
-        (tuning.saturation, ImageEnhance.Color),
-        (tuning.sharpness, ImageEnhance.Sharpness),
-    ):
-        if factor != 100:
-            img = enhancer(img).enhance(factor / 100)
+    if tuning.contrast != 100:
+        img = ImageEnhance.Contrast(img).enhance(tuning.contrast / 100)
+    if tuning.saturation != 100:
+        img = _saturate(img, tuning.saturation / 100)
+    if tuning.sharpness != 100:
+        img = ImageEnhance.Sharpness(img).enhance(tuning.sharpness / 100)
     return img
 
 

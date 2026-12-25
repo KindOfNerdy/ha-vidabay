@@ -231,15 +231,21 @@ async def cmd_send(args) -> int:
     async def build(info: sp.DeviceInfo) -> bytes:
         return build_data(source, info, args)
 
+    logged: set[tuple[str, int]] = set()
+
+    def on_progress(step: str, value: int) -> None:
+        mark = (step, value // 10)
+        if mark not in logged:
+            logged.add(mark)
+            log.info("%s %s %%", step, value)
+
     async with BleakClient(args.address, timeout=20) as client:
         try:
             result = await transfer.async_send_image(
                 client,
                 mac,
                 build,
-                lambda value: (
-                    log.info("progress %s %%", value) if value % 10 == 0 else None
-                ),
+                on_progress,
                 packet_delay=args.delay_ms / 1000,
                 result_timeout=args.timeout_result,
             )

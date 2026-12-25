@@ -23,6 +23,18 @@
           "error": "mdi:image-remove",
           "sending": "mdi:image-sync"
         }
+      },
+      "step": {
+        "default": "mdi:progress-check",
+        "state": {
+          "preparing": "mdi:image-edit",
+          "connecting": "mdi:bluetooth-connect",
+          "transferring": "mdi:upload",
+          "refreshing": "mdi:image-refresh"
+        }
+      },
+      "progress": {
+        "default": "mdi:percent"
       }
     },
     "image": {

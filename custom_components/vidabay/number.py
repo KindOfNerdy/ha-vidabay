@@ -35,7 +35,7 @@ def _setting(key: str, low: float, high: float, step: float) -> NumberEntityDesc
 SETTINGS = (
     _setting("brightness", -50, 50, 5),
     _setting("contrast", 50, 200, 5),
-    _setting("saturation", 0, 400, 10),
+    _setting("saturation", 0, 400, 1),
     _setting("sharpness", 0, 300, 10),
 )
 

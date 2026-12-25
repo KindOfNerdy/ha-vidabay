@@ -50,6 +50,8 @@ This integration is not in the default HACS catalog yet.
 | **Send image** (button) | Sends a random image of the selected source. Subfolders are included. |
 | **Send preview** (button) | Sends what the **Preview** shows: the same photo, text and emoji with the current picture settings. Handy after adjusting a setting. |
 | **Status** (sensor) | `Ready`, `Sending` or `Error`. Attributes: progress, last image, last sent, last duration, last error, reachable. |
+| **Step** (sensor) | What sending is doing: `Idle`, `Preparing`, `Connecting`, `Transferring` (to the dock) or `Refreshing the Snap`. |
+| **Progress** (sensor) | How far `Transferring` or `Refreshing the Snap` is, each from 0 to 100 %. Otherwise 0 %. |
 | **Text** (text) | Greeting the button writes at the bottom of its next image. Emptied once the Snap shows it. |
 | **Emojis** (text) | Up to 8 emoji the button puts at the top right of its next image. Emptied once the Snap shows it. |
 | **Preview** (image) | The last image prepared for the Snap, in its four colours: what was sent, or what `vidabay.preview` made. |
@@ -137,7 +139,7 @@ The Snap shows only black, white, yellow and red, so every photo is dithered: mi
 |---|---|---|---|
 | Brightness | -50 to 50 % | 0 % | Lifts or lowers the mid tones; white and black stay. |
 | Contrast | 50 to 200 % | 100 % | More contrast gives larger plain areas. |
-| Saturation | 0 to 400 % | 250 % | Boosts colours, so skin tones reach yellow and red instead of grey dots. |
+| Saturation | 0 to 400 % | 136 % | Boosts colours, so skin tones reach yellow and red instead of grey dots. The default is what the VidaBay app always adds. |
 | Sharpness | 0 to 300 % | 100 % | Sharpens edges before dithering. |
 | Dithering | Soft, Fine, Off | Soft | `Soft` works like the VidaBay app: calm areas, a bit darker. `Fine` (Floyd-Steinberg) keeps more detail but looks grainy. `Off` takes the nearest colour: fine for graphics, not for photos. |
 

@@ -71,6 +71,19 @@
             "name": "Erreichbar"
           }
         }
+      },
+      "step": {
+        "name": "Schritt",
+        "state": {
+          "idle": "Inaktiv",
+          "preparing": "Vorbereiten",
+          "connecting": "Verbinden",
+          "transferring": "Übertragen",
+          "refreshing": "Snap aktualisieren"
+        }
+      },
+      "progress": {
+        "name": "Fortschritt"
       }
     },
     "image": {

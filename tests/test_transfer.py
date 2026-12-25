@@ -8,7 +8,12 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.vidabay import protocol as sp
-from custom_components.vidabay.transfer import TransferError, async_send_image
+from custom_components.vidabay.transfer import (
+    STEP_REFRESHING,
+    STEP_TRANSFERRING,
+    TransferError,
+    async_send_image,
+)
 
 from .conftest import ADDRESS
 
@@ -74,14 +79,35 @@ async def build(info: sp.DeviceInfo) -> bytes:
 
 async def test_send_success_reports_progress() -> None:
     client = FakeClient()
-    seen: list[int] = []
-    result = await async_send_image(client, ADDRESS, build, seen.append, packet_delay=0)
+    seen: list[tuple[str, int]] = []
+    result = await async_send_image(
+        client, ADDRESS, build, lambda *report: seen.append(report), packet_delay=0
+    )
     assert client.written[0] == sp.start_command(ADDRESS)
     assert len(client.written) == 1 + 200
     assert result.packets == 200
     assert result.device_info.version == "SY11-109"
-    assert seen == [50, 100]
+    sent = [value for step, value in seen if step == STEP_TRANSFERRING]
+    assert sent[0] == 0
+    assert sent[-1] == 100
+    assert sent == sorted(sent)
+    assert seen[-2:] == [(STEP_REFRESHING, 50), (STEP_REFRESHING, 100)]
     assert client.stopped
+
+
+async def test_refresh_starts_when_the_packets_are_out() -> None:
+    """The dock pauses before its first report; the step changes at once."""
+    seen: list[tuple[str, int]] = []
+    with pytest.raises(TransferError):
+        await async_send_image(
+            FakeClient(after=[]),
+            ADDRESS,
+            build,
+            lambda *report: seen.append(report),
+            packet_delay=0,
+            result_timeout=0.05,
+        )
+    assert seen[-2:] == [(STEP_TRANSFERRING, 100), (STEP_REFRESHING, 0)]
 
 
 async def test_token_rejected() -> None:

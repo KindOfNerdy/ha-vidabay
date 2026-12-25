@@ -20,6 +20,10 @@ PACKET_DELAY = 0.03  # seconds between image packets
 VERIFY_TIMEOUT = 10.0  # seconds for the dock to answer the start command
 RESULT_TIMEOUT = 90.0  # seconds for the Snap refresh after the last packet
 
+# Steps of a transfer that report a percentage, each from 0 to 100.
+STEP_TRANSFERRING = "transferring"  # packets to the dock, counted here
+STEP_REFRESHING = "refreshing"  # the Snap's refresh, reported by the dock
+
 
 class TransferError(Exception):
     """Sending failed; ``reason`` is a short key for translations."""
@@ -42,7 +46,7 @@ class TransferResult:
 
 # Builds the packed image for the screen the dock reports.
 ImageBuilder = Callable[[sp.DeviceInfo], Awaitable[bytes]]
-ProgressCallback = Callable[[int], None]
+ProgressCallback = Callable[[str, int], None]  # step, percent
 
 
 def find_variant(client: Any) -> dict[str, str] | None:
@@ -106,6 +110,8 @@ async def async_send_image(
             on_progress=on_progress,
         )
         if end is None:
+            if on_progress is not None:  # the dock takes seconds to report itself
+                on_progress(STEP_REFRESHING, 0)
             end = await _wait_for(frames, {"result"}, result_timeout, on_progress)
         if end is None:
             raise TransferError("timeout")
@@ -149,8 +155,12 @@ async def _send_packets(
 ) -> sp.Frame | None:
     """Write all packets; return early if the dock already ended (e.g. error)."""
     _LOGGER.debug("-> %s packets", len(packets))
+    if on_progress is not None:
+        on_progress(STEP_TRANSFERRING, 0)
     for index, packet in enumerate(packets, 1):
         await client.write_gatt_char(write_char, packet, response=False)
+        if on_progress is not None:
+            on_progress(STEP_TRANSFERRING, index * 100 // len(packets))
         await asyncio.sleep(packet_delay)
         if end := _drain_for_end(frames, on_progress):
             _LOGGER.debug("Dock ended after packet %s: %s", index, end.describe())
@@ -165,7 +175,7 @@ def _report(frame: sp.Frame, on_progress: ProgressCallback | None) -> None:
         and frame.value is not None
         and frame.value <= 100
     ):
-        on_progress(frame.value)
+        on_progress(STEP_REFRESHING, frame.value)
 
 
 def _drain_for_end(

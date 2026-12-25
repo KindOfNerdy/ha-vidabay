@@ -38,10 +38,18 @@ from .const import (
     STATUS_ERROR,
     STATUS_READY,
     STATUS_SENDING,
+    STEP_CONNECTING,
+    STEP_IDLE,
+    STEP_PREPARING,
 )
 from .images import ImageError, async_load_image
 from .sources import async_list_sources, async_random_image
-from .transfer import TransferError, TransferResult, async_send_image
+from .transfer import (
+    STEP_REFRESHING,
+    TransferError,
+    TransferResult,
+    async_send_image,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -119,7 +127,9 @@ class VidaBayDock:
         self.selected: str | None = None
 
         self.status = STATUS_READY
-        self.progress = 0
+        self.progress = 0  # of the Snap's refresh; stays at 100 afterwards
+        self.step = STEP_IDLE
+        self.step_progress = 0  # of the current step
         self.last_error: str | None = None
         self.last_error_detail: str | None = None
         self.last_duration: float | None = None
@@ -322,7 +332,7 @@ class VidaBayDock:
     def _set_sending(self) -> None:
         self.status = STATUS_SENDING
         self.progress = 0
-        self._notify()
+        self._set_step(STEP_PREPARING)
 
     async def _async_run_button(self, media_id: str, used: dict[str, str]) -> None:
         """Send for the button; afterwards its text fields start empty again."""
@@ -379,6 +389,7 @@ class VidaBayDock:
             return False
         self.status = STATUS_READY
         self.progress = 100
+        self.step, self.step_progress = STEP_IDLE, 0
         self.last_error = self.last_error_detail = None
         self.last_duration = round((dt_util.utcnow() - started).total_seconds(), 1)
         self.last_image = name
@@ -392,6 +403,7 @@ class VidaBayDock:
     @callback
     def _finish_error(self, err: SendError) -> None:
         self.status = STATUS_ERROR
+        self.step, self.step_progress = STEP_IDLE, 0
         self.last_error = err.reason
         self.last_error_detail = err.detail or None
         self._notify()
@@ -484,6 +496,7 @@ class VidaBayDock:
             data, _ = await self._async_prepare(image, elements, info, stickers, name)
             return data
 
+        self._set_step(STEP_CONNECTING)
         try:
             client = await establish_connection(
                 BleakClientWithServiceCache,
@@ -535,13 +548,19 @@ class VidaBayDock:
         return FALLBACK_INFO
 
     @callback
-    def _on_progress(self, value: int) -> None:
-        # Every 1 % would be 100 state writes per image; 10 % steps are enough.
-        if value // 10 != self.progress // 10:
-            self.progress = value
-            self._notify()
-        else:
-            self.progress = value
+    def _set_step(self, step: str, progress: int = 0) -> None:
+        self.step, self.step_progress = step, progress
+        self._notify()
+
+    @callback
+    def _on_progress(self, step: str, value: int) -> None:
+        if step == STEP_REFRESHING:
+            self.progress = value = max(value, self.progress)
+        elif self.step == STEP_REFRESHING:
+            return  # the dock already refreshes while the last packets go out
+        # Every 1 % would be 200 state writes per image; 5 % steps are enough.
+        if step != self.step or value // 5 != self.step_progress // 5:
+            self._set_step(step, value)
 
     @callback
     def _remember_device(self, info: sp.DeviceInfo) -> None:

@@ -29,6 +29,8 @@ async def async_get_config_entry_diagnostics(
         "device_info": asdict(dock.device_info) if dock.device_info else None,
         "status": dock.status,
         "progress": dock.progress,
+        "step": dock.step,
+        "step_progress": dock.step_progress,
         "last_error": dock.last_error,
         "last_error_detail": _redact_mac(dock.last_error_detail, dock.address),
         "last_duration": dock.last_duration,

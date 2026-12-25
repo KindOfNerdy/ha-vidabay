@@ -40,6 +40,8 @@ from .conftest import ADDRESS
 BUTTON = "button.vidabay_dock_send_image"
 SELECT = "select.vidabay_dock_source"
 SENSOR = "sensor.vidabay_dock_status"
+STEP = "sensor.vidabay_dock_step"
+PROGRESS = "sensor.vidabay_dock_progress"
 
 SOURCES = {
     "Album: Urlaub": "media-source://immich/u|albums|a1",
@@ -287,6 +289,9 @@ async def test_full_send_over_fake_dock(hass: HomeAssistant, setup_dock) -> None
 
     client = FakeClient()
     await _select_source(hass, setup_dock)
+    dock = setup_dock.runtime_data
+    steps: list[tuple[str, int]] = []
+    dock.async_add_listener(lambda: steps.append((dock.step, dock.step_progress)))
     with (
         patch(
             "custom_components.vidabay.device.async_random_image",
@@ -317,6 +322,16 @@ async def test_full_send_over_fake_dock(hass: HomeAssistant, setup_dock) -> None
     state = hass.states.get(SENSOR)
     assert state.state == "ready"
     assert state.attributes["progress"] == 100
+    assert list(dict.fromkeys(steps)) == [
+        ("preparing", 0),
+        ("connecting", 0),
+        *(("transferring", value) for value in range(0, 101, 5)),
+        ("refreshing", 50),
+        ("refreshing", 100),
+        ("idle", 0),
+    ]
+    assert hass.states.get(STEP).state == "idle"
+    assert hass.states.get(PROGRESS).state == "0"
     device = dr.async_get(hass).async_get_device_by_connection(
         (dr.CONNECTION_BLUETOOTH, ADDRESS), setup_dock.entry_id
     )

@@ -71,6 +71,19 @@
             "name": "Reachable"
           }
         }
+      },
+      "step": {
+        "name": "Step",
+        "state": {
+          "idle": "Idle",
+          "preparing": "Preparing",
+          "connecting": "Connecting",
+          "transferring": "Transferring",
+          "refreshing": "Refreshing the Snap"
+        }
+      },
+      "progress": {
+        "name": "Progress"
       }
     },
     "image": {

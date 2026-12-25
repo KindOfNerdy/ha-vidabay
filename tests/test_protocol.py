@@ -191,6 +191,16 @@ def test_prepare_image_saturation_brings_colour():
     )
 
 
+def test_saturation_works_like_the_app():
+    """Worked out by hand: 1.36 * value - 0.36 * luminance (134.61)."""
+    img = Image.new("RGB", (1, 1), (170, 120, 110))
+    assert sp.enhance(img).getpixel((0, 0)) == (183, 115, 101)
+    grey = Image.new("RGB", (1, 1), (128, 128, 128))
+    assert sp.enhance(grey).getpixel((0, 0)) == (128, 128, 128)
+    white = Image.new("RGB", (1, 1), (255, 255, 255))
+    assert sp.enhance(white).getpixel((0, 0)) == (255, 255, 255)
+
+
 def test_soft_dither_passes_on_part_of_the_error():
     """Mid grey, worked out by hand with the app's weights.
 
