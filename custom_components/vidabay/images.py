@@ -6,9 +6,10 @@ from datetime import timedelta
 from io import BytesIO
 import logging
 from pathlib import Path
+import secrets
 from urllib.parse import quote
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError, StreamReader
 from homeassistant.components import media_source
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.media_player import (
@@ -19,11 +20,21 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.util.hass_dict import HassKey
+from homeassistant.util.limited_size_dict import LimitedSizeDict
 from PIL import Image, UnidentifiedImageError
 
-from .const import MAX_IMAGE_BYTES
+from .const import (
+    DOMAIN,
+    MAX_IMAGE_BYTES,
+    MAX_UPLOAD_PIXELS,
+    MAX_UPLOADS,
+    UPLOAD_PREFIX,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+DATA_UPLOADS: HassKey[LimitedSizeDict[str, bytes]] = HassKey(f"{DOMAIN}_uploads")
 
 
 class ImageError(Exception):
@@ -36,6 +47,32 @@ class ImageError(Exception):
         self.detail = detail
 
 
+def is_upload(media_id: str) -> bool:
+    """Return True for the id of an image sent by the card."""
+    return media_id.startswith(UPLOAD_PREFIX)
+
+
+async def async_store_upload(hass: HomeAssistant, raw: bytes) -> str:
+    """Keep an image in memory until newer ones replace it; returns its media id."""
+    await hass.async_add_executor_job(decode_image, raw, MAX_UPLOAD_PIXELS)
+    uploads = hass.data.setdefault(
+        DATA_UPLOADS, LimitedSizeDict(size_limit=MAX_UPLOADS)
+    )
+    media_id = UPLOAD_PREFIX + secrets.token_urlsafe(16)
+    uploads[media_id] = raw
+    return media_id
+
+
+async def async_read_limited(stream: StreamReader, limit: int) -> bytes:
+    """Read a body that may claim any size."""
+    raw = bytearray()
+    async for chunk in stream.iter_chunked(1 << 16):
+        raw += chunk
+        if len(raw) > limit:
+            raise ImageError("image_too_large")
+    return bytes(raw)
+
+
 async def async_load_image(hass: HomeAssistant, media_id: str) -> Image.Image:
     """Return the decoded image behind a media source id."""
     raw = await _async_load_bytes(hass, media_id)
@@ -43,6 +80,10 @@ async def async_load_image(hass: HomeAssistant, media_id: str) -> Image.Image:
 
 
 async def _async_load_bytes(hass: HomeAssistant, media_id: str) -> bytes:
+    if is_upload(media_id):
+        if (raw := hass.data.get(DATA_UPLOADS, {}).get(media_id)) is None:
+            raise ImageError("upload_expired")
+        return raw
     # Sources that hand out a single image directly.
     if image := await media_source.async_get_media_image(hass, media_id):
         return image.content
@@ -64,14 +105,11 @@ async def _async_load_bytes(hass: HomeAssistant, media_id: str) -> bytes:
     try:
         async with session.get(url) as response:
             response.raise_for_status()
-            raw = bytearray()
-            async for chunk in response.content.iter_chunked(1 << 16):
-                raw += chunk
-                if len(raw) > MAX_IMAGE_BYTES:
-                    raise ImageError("image_too_large")
+            return await async_read_limited(response.content, MAX_IMAGE_BYTES)
+    except ClientResponseError as err:  # its text would show the signed URL
+        raise ImageError("image_not_found", f"HTTP {err.status}") from err
     except (ClientError, TimeoutError) as err:
         raise ImageError("image_not_found", str(err)) from err
-    return bytes(raw)
 
 
 def _media_url(hass: HomeAssistant, url: str) -> tuple[str, bool]:
@@ -103,10 +141,12 @@ def _read_file(path: Path) -> bytes:
         raise ImageError("image_not_found", str(err)) from err
 
 
-def decode_image(raw: bytes) -> Image.Image:
+def decode_image(raw: bytes, max_pixels: int | None = None) -> Image.Image:
     """Decode image bytes (runs in the executor)."""
     try:
-        image = Image.open(BytesIO(raw))
+        image = Image.open(BytesIO(raw))  # reads the header only
+        if max_pixels is not None and image.width * image.height > max_pixels:
+            raise ImageError("image_too_large")
         image.load()
     except (
         UnidentifiedImageError,

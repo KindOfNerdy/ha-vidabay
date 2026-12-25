@@ -60,6 +60,19 @@ This integration is not in the default HACS catalog yet.
 
 A transfer takes about 30 seconds. Pressing the button again meanwhile is refused.
 
+### Card
+
+![The card while editing, and its preview with the picture settings](docs/card.png)
+
+The card comes with the integration: edit a dashboard, add a card and look for **VidaBay Snap** (reload the page once after installing). There is nothing to set up; with more than one dock, choose the one to use.
+
+- **Photo** from any media source (Immich, local folders …), a random one from the selected source, or from the phone or computer you are using. Drag it to move it, pinch or use the slider to zoom.
+- **Text, emoji and stickers** anywhere you like. Drag them around; pinch or pull the round handle to resize and rotate. Arrow keys work as well.
+- **Preview** shows the picture as the Snap will show it, with the [picture settings](#picture-settings) below it.
+- **Send** shows each step and its progress.
+
+Photos from your device are shrunk and kept in Home Assistant's memory only (the last 10, until a restart). Your design stays while you switch views, until you reload the page.
+
 ### Action `vidabay.send_image`
 
 Sends one specific image and waits until the Snap shows it. Errors are reported to the caller, so automations can react.
@@ -73,6 +86,15 @@ data:
 ```
 
 With more than one dock, add `config_entry_id` to pick the dock.
+
+The image is cropped to the middle. `crop` shows another part: `x` and `y` are its centre in percent of the image, `zoom` goes from 1 to 10.
+
+```yaml
+  crop:
+    x: 30
+    y: 40
+    zoom: 1.5
+```
 
 ### Text, emoji and stickers
 
@@ -106,12 +128,12 @@ Elements follow the [OpenDisplay Language](https://opendisplay.org/protocol/open
 
 | Type | What it draws | Main fields |
 |---|---|---|
-| `text` | Text in `black`, `white`, `yellow` or `red` | `value`, `x`, `y`, `size`, `color`, `anchor`, `max_width`, `stroke_width`, `stroke_fill` |
+| `text` | Text in `black`, `white`, `yellow` or `red` | `value`, `x`, `y`, `size`, `color`, `anchor`, `max_width`, `stroke_width`, `stroke_fill`, `rotate` |
 | `emoji` | Colour emoji (Noto Color Emoji), up to 8 per element | `value`, `x`, `y`, `size` (height), `anchor` (`l`/`m`/`r` + `t`/`m`/`b`), `rotate` |
-| `icon` | A [Material Design Icon](https://pictogrammers.com/library/mdi/) | `value` (e.g. `mdi:heart`), `x`, `y`, `size`, `color` |
-| `dlimg` | A sticker: another image, PNG transparency kept | `url` (`media-source://…`), `x`, `y`, `xsize`, `ysize`, `resize_method`, `rotate` |
+| `icon` | A [Material Design Icon](https://pictogrammers.com/library/mdi/) | `value` (e.g. `mdi:heart`), `x`, `y`, `size`, `color`, `rotate` |
+| `dlimg` | A sticker: another image, PNG transparency kept | `url` (`media-source://…`), `x`, `y`, `rotate`, and either `size` (height) with `anchor`, or `xsize`, `ysize`, `resize_method` |
 
-`rectangle`, `circle`, `ellipse` and `line` work as well; other ODL types are not accepted. Text and icons go up to 200 px, emoji up to the screen height. Text, icons and shapes are drawn after dithering in the screen's own colours, so they stay sharp; they always lie on top of emoji and stickers. Emoji and stickers are dithered together with the photo. Stickers only come from media sources: URLs and file paths are refused. Values can use templates, e.g. `value: "{{ now().strftime('%d.%m.') }}"`.
+`rectangle`, `circle`, `ellipse` and `line` work as well; other ODL types are not accepted. `rotate` is in degrees, clockwise. Text and icons go up to 200 px, emoji up to the screen height. Text, icons and shapes are drawn after dithering in the screen's own colours, so they stay sharp; they always lie on top of emoji and stickers. Emoji and stickers are dithered together with the photo. Stickers only come from media sources: URLs and file paths are refused. Values can use templates, e.g. `value: "{{ now().strftime('%d.%m.') }}"`.
 
 The button uses the **Text** and **Emojis** entities with fixed positions: emoji at the top right, text at the bottom, wrapped if it is long. Both are emptied after a successful send; after an error they stay for the next try.
 

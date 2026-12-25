@@ -15,6 +15,8 @@ from custom_components.vidabay.images import ImageError
 TARGET = sp.Target(400, 400, 4, 1, 0, 0)
 BLACK, WHITE, YELLOW, RED = range(4)
 
+UPLOAD = "vidabay-upload://abc"
+
 
 def gradient() -> Image.Image:
     """A photo stand-in that dithers into all colours."""
@@ -330,3 +332,98 @@ async def test_rotated_emoji_keeps_its_shape(hass: HomeAssistant) -> None:
     box = screen.point(lambda v: 0 if v == WHITE else 255).getbbox()
     width, height = box[2] - box[0], box[3] - box[1]
     assert height > 2 * width  # upright strip
+
+
+def _box(screen: Image.Image) -> tuple[int, int, int, int]:
+    return screen.point(lambda v: 0 if v == WHITE else 255).getbbox()
+
+
+async def test_rotated_text_turns_around_its_position(hass: HomeAssistant) -> None:
+    """A long text at the edge is turned as a whole, not cut off before."""
+    element = {
+        "type": "text",
+        "value": "HELLO SNAP",
+        "x": "95%",
+        "y": "50%",
+        "anchor": "mm",
+        "size": "10%",
+    }
+    flat = _box(await async_compose(hass, None, [{**element, "x": "50%"}], TARGET))
+    turned = _box(await async_compose(hass, None, [{**element, "rotate": 90}], TARGET))
+    assert abs((flat[2] - flat[0]) - (turned[3] - turned[1])) <= 4
+    assert abs((flat[3] - flat[1]) - (turned[2] - turned[0])) <= 4
+    assert abs((turned[0] + turned[2]) / 2 - 380) < 8
+
+
+async def test_turned_element_leaves_the_others_alone(hass: HomeAssistant) -> None:
+    """Texts without y still flow below each other next to a turned one."""
+    flow = [
+        {"type": "text", "value": "A", "x": 0, "size": 60},
+        {"type": "text", "value": "B", "x": 0, "size": 60},
+    ]
+    turned = {"type": "text", "value": "C", "x": 300, "y": 5, "size": 20, "rotate": 10}
+    left = (0, 0, 200, 400)
+    alone = await async_compose(hass, None, flow, TARGET)
+    together = await async_compose(hass, None, [*flow, turned], TARGET)
+    assert together.crop(left).tobytes() == alone.crop(left).tobytes()
+    assert together.tobytes() != alone.tobytes()
+
+
+async def test_rotation_is_clockwise(hass: HomeAssistant) -> None:
+    """Emoji, stickers and text turn the same way as in the card."""
+    arrow = Image.new("RGBA", (100, 100))
+    arrow.paste((0, 0, 0, 255), (0, 0, 100, 20))  # bar at the top
+    place = {"x": "50%", "y": "50%", "anchor": "mm", "size": "50%", "rotate": 90}
+    with patch(
+        "custom_components.vidabay.compose.async_load_image",
+        AsyncMock(return_value=arrow),
+    ):
+        screen = await async_compose(
+            hass, None, [{"type": "dlimg", "url": UPLOAD, **place}], TARGET
+        )
+    left, _, right, _ = _box(screen)
+    assert left > 200  # the top is on the right now
+    assert abs(right - 300) <= 1
+
+
+@pytest.mark.parametrize("angle", ["x", "inf"])
+async def test_bad_text_angle(hass: HomeAssistant, angle: str) -> None:
+    element = {"type": "text", "value": "a", "x": 0, "y": 0, "rotate": angle}
+    with pytest.raises(ElementError) as err:
+        await async_compose(hass, None, [element], TARGET)
+    assert err.value.reason == "invalid_elements"
+
+
+async def test_sticker_by_height(hass: HomeAssistant) -> None:
+    """With size and anchor a sticker keeps its shape and may come from the card."""
+    sticker = Image.new("RGBA", (200, 100), (0, 0, 0, 255))
+    element = {
+        "type": "dlimg",
+        "url": UPLOAD,
+        "x": "50%",
+        "y": "50%",
+        "anchor": "mm",
+        "size": "25%",
+    }
+    with patch(
+        "custom_components.vidabay.compose.async_load_image",
+        AsyncMock(return_value=sticker),
+    ):
+        screen = await async_compose(hass, None, [element], TARGET)
+    assert _box(screen) == (100, 150, 300, 250)
+
+
+async def test_flat_sticker_is_refused_before_scaling(hass: HomeAssistant) -> None:
+    """One pixel high and as tall as the screen would be 160000 pixels wide."""
+    element = {"type": "dlimg", "url": UPLOAD, "x": 0, "y": 0, "size": "100%"}
+    with (
+        patch(
+            "custom_components.vidabay.compose.async_load_image",
+            AsyncMock(return_value=Image.new("RGBA", (400, 1))),
+        ),
+        patch("PIL.Image.Image.resize") as resize,
+        pytest.raises(ElementError) as err,
+    ):
+        await async_compose(hass, None, [element], TARGET)
+    assert err.value.reason == "invalid_elements"
+    resize.assert_not_called()

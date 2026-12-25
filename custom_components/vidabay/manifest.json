@@ -12,11 +12,11 @@
   "codeowners": ["@KindOfNerdy"],
   "config_flow": true,
   "connectivity": ["bluetooth"],
-  "dependencies": ["bluetooth_adapters", "media_source", "http"],
+  "dependencies": ["bluetooth_adapters", "frontend", "http", "media_source"],
   "documentation": "https://github.com/KindOfNerdy/ha-vidabay",
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/KindOfNerdy/ha-vidabay/issues",
   "requirements": ["odl-renderer[icons]>=0.5.19,<0.6"],
-  "version": "0.2.0b4"
+  "version": "0.2.0b5"
 }

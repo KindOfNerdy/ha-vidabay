@@ -3,7 +3,7 @@
 import hashlib
 from itertools import pairwise
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageOps, ImageStat
 import pytest
 
 from custom_components.vidabay import protocol as sp
@@ -265,3 +265,36 @@ def test_neutral_tuning_changes_nothing():
     img = Image.linear_gradient("L").convert("RGB")
     neutral = sp.Tuning(brightness=0, contrast=100, saturation=100, sharpness=100)
     assert sp.enhance(img, neutral) is img
+
+
+def _quarters() -> Image.Image:
+    """800x400: left half red, right half yellow, black bar at the far right."""
+    img = Image.new("RGB", (800, 400), (255, 0, 0))
+    img.paste((255, 255, 0), (400, 0, 800, 400))
+    img.paste((0, 0, 0), (760, 0, 800, 400))
+    return img
+
+
+@pytest.mark.parametrize("size", [(500, 380), (380, 500), (7, 7), (56, 56), (56, 356)])
+def test_default_crop_is_the_middle(size):
+    """Like ImageOps.fit, also where 400 * (56 / 400) is a bit more than 56."""
+    target = sp.Target(400, 400, 4, 1, 0, 0)
+    img = Image.effect_noise(size, 80).convert("RGB")
+    expected = ImageOps.fit(img, (400, 400), Image.Resampling.LANCZOS)
+    fitted = sp.fit_image(img, target)
+    assert ImageStat.Stat(ImageChops.difference(fitted, expected)).extrema == (
+        [(0, 0)] * 3
+    )
+
+
+def test_crop_moves_and_zooms():
+    target = sp.Target(400, 400, 4, 1, 0, 0)
+    left = sp.fit_image(_quarters(), target, sp.Crop(x=0))
+    assert left.getpixel((5, 5)) == left.getpixel((395, 395)) == (255, 0, 0)
+    right = sp.fit_image(_quarters(), target, sp.Crop(x=100, y=100))
+    assert right.getpixel((5, 5)) == (255, 255, 0)
+    assert right.getpixel((398, 5)) == (0, 0, 0)
+    # Zoom 4 at the border: 100 photo pixels wide, the bar covers 40 of them.
+    zoomed = sp.fit_image(_quarters(), target, sp.Crop(x=100, y=50, zoom=4))
+    assert zoomed.getpixel((230, 200)) == (255, 255, 0)
+    assert zoomed.getpixel((250, 200)) == (0, 0, 0)

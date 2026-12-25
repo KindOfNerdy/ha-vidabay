@@ -140,7 +140,7 @@
       "message": "The selected media is not an image ({detail})."
     },
     "image_too_large": {
-      "message": "The image file is larger than 50 MB."
+      "message": "The image is too large."
     },
     "unsupported_image": {
       "message": "The image format is not supported: {detail}"
@@ -183,6 +183,9 @@
     },
     "no_preview": {
       "message": "Send an image or create a preview first."
+    },
+    "upload_expired": {
+      "message": "The photo from your phone is no longer in memory. Choose it again."
     }
   },
   "services": {
@@ -201,6 +204,10 @@
         "elements": {
           "name": "Elements",
           "description": "Drawn on top of the image: list of elements like text, emoji, icon (mdi:…) or dlimg (sticker from a media source). Positions in pixels or %. See the README."
+        },
+        "crop": {
+          "name": "Crop",
+          "description": "Part of the image to show: centre x and y in % of the image, and zoom (1 to 10). Without it the middle is used."
         }
       }
     },
@@ -219,6 +226,10 @@
         "elements": {
           "name": "Elements",
           "description": "Drawn on top of the image: list of elements like text, emoji, icon (mdi:…) or dlimg (sticker from a media source). Positions in pixels or %. See the README."
+        },
+        "crop": {
+          "name": "Crop",
+          "description": "Part of the image to show: centre x and y in % of the image, and zoom (1 to 10). Without it the middle is used."
         }
       }
     }

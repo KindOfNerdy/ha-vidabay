@@ -18,8 +18,10 @@ from homeassistant.helpers import service
 from homeassistant.helpers.selector import MediaSelector
 import probatio
 
+from . import protocol as sp
 from .compose import ELEMENT_TYPES, MAX_ELEMENTS
 from .const import (
+    ATTR_CROP,
     ATTR_ELEMENTS,
     ATTR_MEDIA,
     DOMAIN,
@@ -40,6 +42,8 @@ def _element(value: Any) -> dict[str, Any]:
     return value
 
 
+_PERCENT = probatio.All(probatio.Coerce(float), probatio.Range(min=0, max=100))
+
 SCHEMA = probatio.Schema(
     {
         probatio.Optional(CommonServiceArgument.CONFIG_ENTRY_ID): str,
@@ -47,11 +51,20 @@ SCHEMA = probatio.Schema(
         probatio.Optional(ATTR_ELEMENTS): probatio.All(
             [_element], probatio.Length(max=MAX_ELEMENTS)
         ),
+        probatio.Optional(ATTR_CROP): {
+            probatio.Optional("x"): _PERCENT,
+            probatio.Optional("y"): _PERCENT,
+            probatio.Optional("zoom"): probatio.All(
+                probatio.Coerce(float), probatio.Range(min=1, max=10)
+            ),
+        },
     }
 )
 
 
-def _target(call: ServiceCall) -> tuple[VidaBayDock, str | None, list[dict[str, Any]]]:
+def _target(
+    call: ServiceCall,
+) -> tuple[VidaBayDock, str | None, list[dict[str, Any]], sp.Crop]:
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, call.data.get(CommonServiceArgument.CONFIG_ENTRY_ID)
     )
@@ -62,17 +75,18 @@ def _target(call: ServiceCall) -> tuple[VidaBayDock, str | None, list[dict[str, 
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="nothing_to_send"
         )
-    return entry.runtime_data, media_id, elements
+    crop = sp.Crop(**call.data.get(ATTR_CROP) or {})
+    return entry.runtime_data, media_id, elements, crop
 
 
 async def _async_send_image(call: ServiceCall) -> None:
-    dock, media_id, elements = _target(call)
-    await dock.async_send_media(media_id, elements)
+    dock, media_id, elements, crop = _target(call)
+    await dock.async_send_media(media_id, elements, crop)
 
 
 async def _async_preview(call: ServiceCall) -> ServiceResponse:
-    dock, media_id, elements = _target(call)
-    png = await dock.async_preview(media_id, elements)
+    dock, media_id, elements, crop = _target(call)
+    png = await dock.async_preview(media_id, elements, crop)
     if not call.return_response:
         return None
     return {"image": "data:image/png;base64," + base64.b64encode(png).decode()}

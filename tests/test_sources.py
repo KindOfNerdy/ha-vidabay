@@ -139,6 +139,22 @@ async def test_load_over_http(
     assert "authSig=" in str(aioclient_mock.mock_calls[0][1])
 
 
+async def test_http_error_hides_the_signed_url(
+    hass: HomeAssistant, media_dir: Path, aioclient_mock: AiohttpClientMocker
+) -> None:
+    hass.config.internal_url = "http://ha.local:8123"
+    aioclient_mock.get("http://ha.local:8123/immich/a", status=404)
+    with (
+        patch(
+            "custom_components.vidabay.images.media_source.async_resolve_media",
+            AsyncMock(return_value=media_source.PlayMedia("/immich/a", "image/png")),
+        ),
+        pytest.raises(ImageError) as err,
+    ):
+        await async_load_image(hass, "media-source://immich/a")
+    assert (err.value.reason, err.value.detail) == ("image_not_found", "HTTP 404")
+
+
 async def test_load_broken_image(hass: HomeAssistant, media_dir: Path) -> None:
     """Files Pillow cannot read are reported as unsupported."""
     (media_dir / "kaputt.jpg").write_bytes(b"not really a jpeg")

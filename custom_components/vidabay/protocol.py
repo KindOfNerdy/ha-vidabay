@@ -158,10 +158,37 @@ def target_from_device_info(
     return Target(info.width, info.height, info.color_model, mod_type, rotate, mirror)
 
 
-def fit_image(img: Image.Image, target: Target) -> Image.Image:
+@dataclass(frozen=True)
+class Crop:
+    """Part of a photo to show: its centre in percent of the photo, and the zoom.
+
+    Zoom 1 shows as much as fits the screen; the part never leaves the photo.
+    """
+
+    x: float = 50
+    y: float = 50
+    zoom: float = 1
+
+
+WHOLE = Crop()
+
+
+def fit_image(img: Image.Image, target: Target, crop: Crop = WHOLE) -> Image.Image:
     """Turn by EXIF, then crop/scale to fill the target size (RGB)."""
     img = ImageOps.exif_transpose(img).convert("RGB")
-    return ImageOps.fit(img, (target.width, target.height), Image.Resampling.LANCZOS)
+    size = (target.width, target.height)
+    scale = min(img.width / size[0], img.height / size[1]) / crop.zoom
+    width, height = size[0] * scale, size[1] * scale
+    # 0 comes last: rounding can make the part a hair larger than the photo.
+    left = max(min(img.width * crop.x / 100 - width / 2, img.width - width), 0)
+    top = max(min(img.height * crop.y / 100 - height / 2, img.height - height), 0)
+    box = (
+        left,
+        top,
+        min(left + width, img.width),
+        min(top + height, img.height),
+    )
+    return img.resize(size, Image.Resampling.LANCZOS, box=box)
 
 
 @dataclass(frozen=True)

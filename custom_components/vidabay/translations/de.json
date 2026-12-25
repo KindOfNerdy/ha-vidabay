@@ -140,7 +140,7 @@
       "message": "Das gewählte Medium ist kein Bild ({detail})."
     },
     "image_too_large": {
-      "message": "Die Bilddatei ist größer als 50 MB."
+      "message": "Das Bild ist zu groß."
     },
     "unsupported_image": {
       "message": "Das Bildformat wird nicht unterstützt: {detail}"
@@ -183,6 +183,9 @@
     },
     "no_preview": {
       "message": "Erst ein Bild senden oder eine Vorschau erstellen."
+    },
+    "upload_expired": {
+      "message": "Das Foto vom Handy ist nicht mehr im Speicher. Wähle es noch einmal aus."
     }
   },
   "services": {
@@ -201,6 +204,10 @@
         "elements": {
           "name": "Elemente",
           "description": "Wird über das Bild gezeichnet: Liste von Elementen wie text, emoji, icon (mdi:…) oder dlimg (Sticker aus einer Medienquelle). Positionen in Pixeln oder %. Siehe README."
+        },
+        "crop": {
+          "name": "Ausschnitt",
+          "description": "Gezeigter Teil des Bilds: Mitte x und y in % des Bilds und Zoom (1 bis 10). Ohne Angabe wird die Mitte genommen."
         }
       }
     },
@@ -219,6 +226,10 @@
         "elements": {
           "name": "Elemente",
           "description": "Wird über das Bild gezeichnet: Liste von Elementen wie text, emoji, icon (mdi:…) oder dlimg (Sticker aus einer Medienquelle). Positionen in Pixeln oder %. Siehe README."
+        },
+        "crop": {
+          "name": "Ausschnitt",
+          "description": "Gezeigter Teil des Bilds: Mitte x und y in % des Bilds und Zoom (1 bis 10). Ohne Angabe wird die Mitte genommen."
         }
       }
     }

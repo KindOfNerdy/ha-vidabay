@@ -10,6 +10,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .device import VidaBayDock
+from .frontend import async_setup_frontend
 from .services import async_setup_services
 
 PLATFORMS = [
@@ -27,8 +28,9 @@ type VidaBayConfigEntry = ConfigEntry[VidaBayDock]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the integration's actions."""
+    """Register the integration's actions and its dashboard card."""
     async_setup_services(hass)
+    await async_setup_frontend(hass)
     return True
 
 

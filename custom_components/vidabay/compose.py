@@ -22,11 +22,12 @@ from PIL import Image
 
 from . import protocol as sp
 from .emoji import render_emoji
-from .images import async_load_image
+from .images import async_load_image, is_upload
 
 EMOJI: str = "emoji"
 STICKER: str = ElementType.DLIMG.value
 PICTURE_TYPES = frozenset({EMOJI, STICKER})
+TURNABLE_TYPES = frozenset({"text", "icon"})  # drawn types that know "rotate"
 # Only what a photo greeting needs. Other ODL types (plots, patterns, QR codes,
 # debug grids) have loops and caches driven by unchecked values.
 ELEMENT_TYPES = frozenset(
@@ -101,7 +102,7 @@ async def async_compose(
         base = await hass.async_add_executor_job(_over, base, layer)
     screen = await hass.async_add_executor_job(_dither, base, target, tuning)
     if drawn:
-        layer = await _async_draw(drawn, size)
+        layer = await _async_draw_all(drawn, size)
         screen = await hass.async_add_executor_job(_stamp, screen, layer, target)
     return screen
 
@@ -129,7 +130,10 @@ def _check_limits(elements: list[dict[str, Any]], size: tuple[int, int]) -> None
         limits = dict.fromkeys(COORDINATE_KEYS, (-span, span))
         limits |= dict.fromkeys(SPAN_KEYS, (0, span))
         limits |= FIXED_LIMITS
-        limits["size"] = (0, max(size) if element["type"] == EMOJI else MAX_FONT_SIZE)
+        limits["size"] = (
+            0,
+            max(size) if element["type"] in PICTURE_TYPES else MAX_FONT_SIZE,
+        )
         for key, (low, high) in limits.items():
             if key not in element:
                 continue
@@ -166,7 +170,7 @@ async def _async_load_stickers(
             raise ElementError("invalid_elements", "dlimg needs a url")
         if url in stickers:
             continue
-        if not is_media_source_id(url):
+        if not is_media_source_id(url) and not is_upload(url):
             # odl-renderer could fetch URLs, read files or decode data of any
             # size; anyone who may call the action must not do that with it.
             raise ElementError("sticker_source", url[:100])
@@ -193,13 +197,12 @@ def _as_images(
     coords = CoordinateParser(*size)
     result = []
     for element in pictures:
-        if element["type"] == STICKER:
-            url = element["url"]
-            converted = (
-                {**element, "url": stickers[url]} if url in stickers else element
-            )
+        if element["type"] == EMOJI:
+            converted = _placed(element, coords, None)
+        elif "size" in element:
+            converted = _placed(element, coords, stickers[element["url"]])
         else:
-            converted = _emoji_as_image(element, coords)
+            converted = {**element, "url": stickers[element["url"]]}
         result.append(converted)
     return result
 
@@ -210,28 +213,42 @@ def _fitted(sticker: Image.Image, size: tuple[int, int]) -> Image.Image:
     return sticker
 
 
-def _emoji_as_image(
-    element: dict[str, Any], coords: CoordinateParser
+def _angle(element: dict[str, Any]) -> float:
+    """Clockwise angle of an element in degrees, 0 to 360."""
+    angle = float(element.get("rotate", 0))
+    if not math.isfinite(angle):
+        raise ValueError(f"rotate {angle}")
+    return angle % 360
+
+
+def _check_span(pixels: int, coords: CoordinateParser) -> None:
+    if pixels > MAX_SPAN * max(coords.width, coords.height):
+        raise ValueError("too large; use a smaller size or fewer emoji")
+
+
+def _placed(
+    element: dict[str, Any], coords: CoordinateParser, sticker: Image.Image | None
 ) -> dict[str, Any]:
+    """Emoji or sticker as image element, placed by size (height) and anchor."""
     try:
-        value = str(element["value"])
         height = coords.parse_size(element.get("size", 64), is_width=False)
         x = coords.parse_x(element.get("x", 0))
         y = coords.parse_y(element.get("y", 0))
         anchor = str(element.get("anchor", "lt"))
         if len(anchor) != 2 or anchor[0] not in _ANCHOR_X or anchor[1] not in _ANCHOR_Y:
             raise ValueError(f"anchor {anchor!r} (use l/m/r + t/m/b, e.g. 'mm')")
-        picture = render_emoji(value, height)
-        if max(picture.size) > MAX_SPAN * max(coords.width, coords.height):
-            raise ValueError("too large; use a smaller size or fewer emoji")
-        angle = float(element.get("rotate", 0))
-        if not math.isfinite(angle):
-            raise ValueError(f"rotate {angle}")
-        if angle := angle % 360:
+        if sticker is None:
+            picture = render_emoji(str(element["value"]), height)
+        else:
+            width = max(round(sticker.width * height / sticker.height), 1)
+            _check_span(width, coords)  # before a flat sticker gets huge
+            picture = sticker.resize((width, max(height, 1)), Image.Resampling.LANCZOS)
+        _check_span(max(picture.size), coords)
+        if angle := _angle(element):
             # Rotated here, so the box below fits the turned picture.
-            picture = picture.rotate(angle, Image.Resampling.BICUBIC, expand=True)
+            picture = picture.rotate(-angle, Image.Resampling.BICUBIC, expand=True)
     except (KeyError, TypeError, ValueError) as err:
-        raise ElementError("invalid_elements", f"emoji: {err}") from err
+        raise ElementError("invalid_elements", f"{element['type']}: {err}") from err
     converted = {
         "type": STICKER,
         "url": picture,
@@ -256,6 +273,58 @@ async def _async_draw(
         )
     except ValueError as err:  # includes refused sources
         raise ElementError("invalid_elements", str(err)) from err
+
+
+async def _async_turned(
+    element: dict[str, Any], size: tuple[int, int]
+) -> dict[str, Any] | None:
+    """Text or icon turned around its position, as image element.
+
+    odl-renderer can turn elements itself, but cuts off what lies outside the
+    screen before turning. So it draws them in the middle of a larger canvas.
+    """
+    coords = CoordinateParser(*size)
+    try:
+        x, y = coords.parse_x(element["x"]), coords.parse_y(element["y"])
+        middle = {
+            **element,
+            "x": size[0],
+            "y": size[1],
+            "rotation": _angle(element),
+            "pivot": list(size),
+        }
+        # Percentages count from the real screen.
+        for key, is_width in (("size", False), ("max_width", True)):
+            if element.get(key) is not None:
+                middle[key] = coords.parse_size(element[key], is_width=is_width)
+    except (KeyError, TypeError, ValueError) as err:
+        raise ElementError("invalid_elements", f"{element['type']}: {err}") from err
+    layer = await _async_draw([middle], (size[0] * 2, size[1] * 2))
+    if (box := layer.getbbox()) is None:
+        return None
+    picture = layer.crop(box)
+    return {
+        "type": STICKER,
+        "url": picture,
+        "x": x - size[0] + box[0],
+        "y": y - size[1] + box[1],
+        "xsize": picture.width,
+        "ysize": picture.height,
+    }
+
+
+async def _async_draw_all(
+    elements: list[dict[str, Any]], size: tuple[int, int]
+) -> Image.Image:
+    """Draw text, icons and shapes, including turned ones."""
+    drawn = []
+    for element in elements:
+        if element["type"] in TURNABLE_TYPES and element.get("rotate"):
+            if (turned := await _async_turned(element, size)) is not None:
+                drawn.append(turned)
+        else:
+            drawn.append(element)
+    return await _async_draw(drawn, size)
 
 
 def _refuse_sources(_kind: str, _source: str) -> bool:

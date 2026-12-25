@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.core import HomeAssistant
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -56,6 +57,13 @@ def service_info(
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Load integrations from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+def mock_frontend(hass: HomeAssistant) -> None:
+    """Stand in for the frontend, whose package is large and not needed here."""
+    hass.data[DATA_EXTRA_MODULE_URL] = set()
+    hass.config.components.add("frontend")
 
 
 @pytest.fixture

@@ -42,7 +42,7 @@ from .const import (
     STEP_IDLE,
     STEP_PREPARING,
 )
-from .images import ImageError, async_load_image
+from .images import ImageError, async_load_image, is_upload
 from .sources import async_list_sources, async_random_image
 from .transfer import (
     STEP_REFRESHING,
@@ -65,6 +65,7 @@ INPUT_ERRORS = frozenset(
         "not_an_image",
         "image_too_large",
         "unsupported_image",
+        "upload_expired",
     }
 )
 
@@ -272,13 +273,7 @@ class VidaBayDock:
         """Pick a random image of the selected source and send it in the background."""
         if self.status == STATUS_SENDING:
             raise _user_error("busy")
-        if not self.selected:
-            raise _user_error("no_source")
-        if self.selected not in self.sources:
-            # Immich may have been down during the last refresh.
-            await self.async_refresh_sources()
-        if (media_id := self.sources.get(self.selected)) is None:
-            raise _user_error("source_missing", self.selected)
+        media_id = await self._async_source_id()
         if self.status == STATUS_SENDING:  # pressed again while refreshing
             raise _user_error("busy")
         self._set_sending()
@@ -287,6 +282,25 @@ class VidaBayDock:
             self._async_run_button(media_id, dict(self.overlay)),
             "vidabay_send",
         )
+
+    async def _async_source_id(self) -> str:
+        """Media id of the selected source."""
+        if not self.selected:
+            raise _user_error("no_source")
+        if self.selected not in self.sources:
+            # Immich may have been down during the last refresh.
+            await self.async_refresh_sources()
+        if (media_id := self.sources.get(self.selected)) is None:
+            raise _user_error("source_missing", self.selected)
+        return media_id
+
+    async def async_pick_random(self, avoid: str | None = None) -> str:
+        """Return a random image of the selected source, without sending it."""
+        media_id = await self._async_source_id()
+        item = await async_random_image(self.hass, media_id, avoid=avoid)
+        if item is None:
+            raise _user_error("no_images", self.selected or "")
+        return item.media_content_id
 
     async def async_send_preview(self) -> None:
         """Send what the preview shows (the same photo with today's settings)."""
@@ -303,16 +317,24 @@ class VidaBayDock:
         )
 
     async def async_send_media(
-        self, media_id: str | None, elements: list[dict[str, Any]]
+        self,
+        media_id: str | None,
+        elements: list[dict[str, Any]],
+        crop: sp.Crop = sp.WHOLE,
     ) -> None:
         """Send one given image (or only elements) and wait until the Snap shows it."""
         if self.status == STATUS_SENDING:
             raise _user_error("busy")
         self._set_sending()
-        await self._async_run(media_id, elements, random_pick=False, raise_errors=True)
+        await self._async_run(
+            media_id, elements, random_pick=False, raise_errors=True, crop=crop
+        )
 
     async def async_preview(
-        self, media_id: str | None, elements: list[dict[str, Any]]
+        self,
+        media_id: str | None,
+        elements: list[dict[str, Any]],
+        crop: sp.Crop = sp.WHOLE,
     ) -> bytes:
         """Prepare the image like for sending, show it in the preview, return PNG."""
         if self.status == STATUS_SENDING:
@@ -320,7 +342,7 @@ class VidaBayDock:
         try:
             image = await self._async_load(media_id)
             _, png = await self._async_prepare(
-                image, elements, self._assumed_info(), name=_name(media_id)
+                image, elements, self._assumed_info(), name=_name(media_id), crop=crop
             )
         except SendError as err:
             if err.reason in INPUT_ERRORS:
@@ -351,6 +373,7 @@ class VidaBayDock:
         random_pick: bool,
         raise_errors: bool = False,
         again: PreviewInput | None = None,
+        crop: sp.Crop = sp.WHOLE,
     ) -> bool:
         """Send and update the status; True if the Snap shows the image.
 
@@ -371,7 +394,7 @@ class VidaBayDock:
                     media_id, title = item.media_content_id, item.title
                 image = await self._async_load(media_id)
                 name = title or _name(media_id)
-            await self._async_transfer(image, elements, name)
+            await self._async_transfer(image, elements, name, crop=crop)
         except SendError as err:
             self._finish_error(err)
             if raise_errors:
@@ -429,8 +452,10 @@ class VidaBayDock:
         image: Image.Image | None,
         elements: list[dict[str, Any]],
         info: sp.DeviceInfo,
+        *,
         stickers: Stickers | None = None,
         name: str | None = None,
+        crop: sp.Crop = sp.WHOLE,
     ) -> tuple[bytes, bytes]:
         """Compose for the screen in info and show it; return (packed data, PNG)."""
         self._prepared += 1
@@ -438,7 +463,9 @@ class VidaBayDock:
         target = sp.target_from_device_info(info)
         stickers = {} if stickers is None else stickers
         if image is not None:  # small enough to keep for the redo
-            image = await self.hass.async_add_executor_job(sp.fit_image, image, target)
+            image = await self.hass.async_add_executor_job(
+                sp.fit_image, image, target, crop
+            )
         try:
             screen = await async_compose(
                 self.hass, image, elements, target, stickers, tuning=self.tuning
@@ -465,7 +492,11 @@ class VidaBayDock:
         last = self._last_input
         try:
             await self._async_prepare(
-                last.image, last.elements, last.info, last.stickers, last.name
+                last.image,
+                last.elements,
+                last.info,
+                stickers=last.stickers,
+                name=last.name,
             )
         except SendError as err:
             _LOGGER.debug("Preview of %s not redone: %s", self.name, err.reason)
@@ -475,6 +506,8 @@ class VidaBayDock:
         image: Image.Image | None,
         elements: list[dict[str, Any]],
         name: str | None = None,
+        *,
+        crop: sp.Crop = sp.WHOLE,
     ) -> TransferResult:
         ble_device = bluetooth.async_ble_device_from_address(
             self.hass, self.address, connectable=True
@@ -487,13 +520,15 @@ class VidaBayDock:
         assumed = self._assumed_info()
         stickers: Stickers = {}
         prepared, _ = await self._async_prepare(
-            image, elements, assumed, stickers, name
+            image, elements, assumed, stickers=stickers, name=name, crop=crop
         )
 
         async def build(info: sp.DeviceInfo) -> bytes:
             if _same_screen(info, assumed):
                 return prepared
-            data, _ = await self._async_prepare(image, elements, info, stickers, name)
+            data, _ = await self._async_prepare(
+                image, elements, info, stickers=stickers, name=name, crop=crop
+            )
             return data
 
         self._set_step(STEP_CONNECTING)
@@ -584,7 +619,9 @@ def _same_screen(a: sp.DeviceInfo, b: sp.DeviceInfo) -> bool:
 
 
 def _name(media_id: str | None) -> str | None:
-    return image_name(media_id) if media_id else None
+    if not media_id or is_upload(media_id):
+        return None
+    return image_name(media_id)
 
 
 def image_name(media_id: str) -> str:

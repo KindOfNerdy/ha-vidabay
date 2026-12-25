@@ -14,6 +14,7 @@ SERVICE_SEND_IMAGE: Final = "send_image"
 SERVICE_PREVIEW: Final = "preview"
 ATTR_MEDIA: Final = "media"
 ATTR_ELEMENTS: Final = "elements"
+ATTR_CROP: Final = "crop"
 
 STATUS_READY: Final = "ready"
 STATUS_SENDING: Final = "sending"
@@ -39,6 +40,11 @@ RANDOM_MAX_DEPTH: Final = 3
 RANDOM_MAX_IMAGES: Final = 2000
 
 MAX_IMAGE_BYTES: Final = 50 * 1024 * 1024
+# Photos the card sends from a phone; it shrinks them first. Kept in memory only.
+UPLOAD_PREFIX: Final = "vidabay-upload://"
+MAX_UPLOAD_BYTES: Final = 5 * 1024 * 1024
+MAX_UPLOAD_PIXELS: Final = 25_000_000
+MAX_UPLOADS: Final = 10
 SEND_TIMEOUT: Final = 180  # seconds for one whole transfer
 PREVIEW_DELAY: Final = 0.5  # seconds after the last setting change
 
