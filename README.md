@@ -189,6 +189,10 @@ uv run --script tools/dock.py send <ADDRESS> --mac <MAC> --image photo.jpg --dry
 
 `send` takes the picture settings as options too, e.g. `--brightness 20 --dithering fine` (see `--help`).
 
+## Related projects
+
+- [Inkframe](https://github.com/Zamua/inkframe): an offline iPhone app that writes photos straight to the Snap over NFC, no dock needed. You build it yourself with Xcode.
+
 ## Support
 
 Problems and ideas go to the [issues](https://github.com/KindOfNerdy/ha-vidabay/issues).
