@@ -4,6 +4,9 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/KindOfNerdy/ha-vidabay?style=social)](https://github.com/KindOfNerdy/ha-vidabay)
 
+> [!NOTE]
+> The code and documentation in this project are written with AI. I test it on my own dock.
+
 Send photos from Home Assistant to a **VidaBay Snap**, the battery-free e-ink fridge magnet, while it sits in the **VidaBay Bluetooth Image Dock**. Pick an Immich album, an Immich person or a local media folder, press a button, and a random photo from it shows up on the Snap. Put a greeting, colour emoji or a sticker on top if you like. Automations can send a specific image too.
 
 Everything runs locally over Bluetooth. No VidaBay app, account or cloud is involved.
